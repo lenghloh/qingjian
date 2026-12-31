@@ -1,0 +1,98 @@
+package cn.qingjian.book;
+import android.view.*;
+import android.app.*;
+import android.content.Intent;
+import android.content.pm.*;
+import java.util.*;
+import android.widget.*;
+import android.os.*;
+import org.json.*;
+import org.junit.*;
+import static org.junit.Assert.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+import org.robolectric.shadows.*;
+@RunWith(RobolectricTestRunner.class)
+@Config(manifest=Config.NONE,sdk=35,qualifiers="w390dp-h844dp-xxhdpi")
+public class FriendRegression {
+ Main s;
+ @After public void cleanUp(){if(s!=null&&s.db!=null)s.db.close();Store.instance=null;}
+ @Before public void start(){
+  Store.instance=null;
+  s=Robolectric.buildActivity(Main.class).setup().get();
+ }
+ static <T extends View> T find(View v,Class<T> t,String text){
+  if(t.isInstance(v)&&(text==null||v instanceof TextView&&((TextView)v).getText().toString().equals(text)))return t.cast(v);
+  if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){T match=find(g.getChildAt(i),t,text);if(match!=null)return match;}}
+  return null;
+ }
+ static void waitMs(long ms){
+  Shadows.shadowOf(Looper.getMainLooper()).idleFor(ms,java.util.concurrent.TimeUnit.MILLISECONDS);
+ }
+ View root(){return s.getWindow().getDecorView();}
+ Dialog dialog(){return ShadowDialog.getLatestDialog();}
+ void tap(View v){assertNotNull(v);assertTrue(v.performClick());waitMs(100);}
+ TextView text(View v,String title){return find(v,TextView.class,title);}
+
+ @Test public void localSettings(){
+  s.home(3);assertNull(text(root(),"分类管理"));assertNull(text(root(),"将账单同步到电脑"));
+  assertNotNull(text(root(),"支付通知"));assertNotNull(text(root(),"导出账单到手机"));
+  tap((View)text(root(),"版本更新").getParent());
+  assertNotNull(text(root(),"青简记账 · 朋友版"));
+  tap(text(root(),"选择安装包"));
+  Intent i=Shadows.shadowOf(s).getNextStartedActivity();
+  assertEquals(Intent.ACTION_OPEN_DOCUMENT,i.getAction());assertTrue(i.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY,false));
+ }
+ @Test public void categoryFlow()throws Exception{
+  s.addStep=1;s.draw();waitMs(360);
+  tap(text(root(),"收入"));
+  tap((View)text(root(),"添加分类").getParent());
+  View panel=dialog().getWindow().getDecorView();
+  assertNotNull(text(panel,"添加收入分类"));assertNull(text(panel,"归属分类"));
+  find(panel,EditText.class,null).setText("稿费");
+  tap(((AlertDialog)dialog()).getButton(-1));
+  assertNotNull(text(root(),"稿费"));assertNull(text(root(),"餐饮"));
+  s.db.insertLocal("1",new JSONObject().put("date","2020-12-31").put("type","收入").put("category","稿费").put("amount","1.25").put("merchant","写作"));
+  tap(text(root(),"支出"));assertNull(text(root(),"稿费"));
+  s.addCustomCat("稿费",false);
+  tap(text(root(),"收入"));tap(text(root(),"管理"));
+  assertNotNull(text(dialog().getWindow().getDecorView(),"收入分类"));
+  assertNull(text(dialog().getWindow().getDecorView(),"餐饮"));
+  dialog().dismiss();
+  assertTrue(((View)text(root(),"稿费").getParent()).performLongClick());
+  tap(((AlertDialog)dialog()).getButton(-3));tap(((AlertDialog)dialog()).getButton(-1));
+  assertNull(text(root(),"稿费"));assertTrue(Arrays.asList(s.visibleCats(false)).contains("稿费"));
+  assertEquals("稿费",s.db.local("1").getString("category"));
+  tap(text(root(),"管理"));tap(text(dialog().getWindow().getDecorView(),"已删除"));
+  ListView rows=find(dialog().getWindow().getDecorView(),ListView.class,null);
+  View row=rows.getAdapter().getView(0,null,rows);
+  tap(text(row,"恢复"));assertTrue(Arrays.asList(s.visibleCats(true)).contains("稿费"));
+ }
+ @Test public void localLedger()throws Exception{
+  s.saveQuick("支出","餐饮","23.55","午饭",Calendar.getInstance());
+  s.saveQuick("收入","生活费","500","本月",Calendar.getInstance());
+  java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+  assertEquals(2,LedgerExport.write(s.db,bytes));
+  String csv=bytes.toString("UTF-8");assertTrue(csv.contains("午饭"));assertTrue(csv.contains("生活费"));
+  assertNull(s.db.prefs.getString("pair",null));
+  for(String name:new String[]{"Mesh","Sync","Scan","Inbox"}){
+   try{Class.forName("cn.qingjian.book."+name);fail(name);}catch(ClassNotFoundException ok){}
+  }
+ }
+ static PackageInfo pkg(String name,int version,int key){
+  PackageInfo p=new PackageInfo();p.packageName=name;p.versionCode=version;
+  p.signatures=new Signature[]{new Signature(new byte[]{(byte)key})};return p;
+ }
+ @Test public void versionGate(){
+  String id="cn.qingjian.friends";
+  PackageInfo cur=pkg(id,8,7);
+  assertNull(Main.problem(cur,pkg(id,9,7)));
+  assertNotNull(Main.problem(cur,pkg(id,8,7)));
+  assertNotNull(Main.problem(cur,pkg(id,7,7)));
+  assertNotNull(Main.problem(cur,pkg(id,9,8)));
+  assertNotNull(Main.problem(cur,pkg("cn.qingjian.book",99,7)));
+  assertNotNull(Main.problem(cur,null));
+  PackageInfo unsigned=pkg(id,9,7);unsigned.signatures=null;assertNotNull(Main.problem(cur,unsigned));
+ }
+}

@@ -1,0 +1,57 @@
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+import assert from 'node:assert/strict'
+const read=name=>readFileSync('mobile/'+name+'.java','utf8')
+const store=read('LocalStore')+read('Store'), screen=read('Screen'), sync=read('Sync')
+const active=store.match(/LOCAL_ROWS="([^"]+)"/)[1]
+const resolve=src=>src.replaceAll('"+Store.LOCAL_ROWS+"',active)
+const sql=(src,start)=>resolve(src).split('"').find(x=>x.startsWith(start))
+const exp=read('LedgerExport').split('String QUERY=')[1].split(';')[0].trim().replace(/Store\.LOCAL_ROWS/gu,JSON.stringify(active))
+const all=Array.from(exp.matchAll(/"([^"]+)"/g),m=>m[1]).join('')
+const list=sql(screen,'SELECT id,data FROM entries')
+const upload=sql(sync,'SELECT id,data FROM entries')
+const schema=Array.from(store.matchAll(/execSQL\("(CREATE [^"]+)"/g),m=>m[1])
+for(const upgrade of [true,false]){
+ const db=new DatabaseSync(':memory:')
+ const record={date:'2020-12-31',time:'12:00:00',type:'支出',cents:1230,note:'测试项目'}
+ if(upgrade){
+  db.exec('CREATE TABLE entries(id TEXT PRIMARY KEY,stamp INTEGER, data TEXT,state TEXT)')
+  db.prepare('INSERT INTO entries VALUES(?,?,?,?)').run('old',0,JSON.stringify(record),'待同步')
+ }
+ for(const create of schema)if(!create.includes('localday'))db.exec(create)
+ if(upgrade){
+  db.exec(sql(store,'ALTER TABLE entries'))
+  for(const item of db.prepare(sql(store,'SELECT id,data FROM entries WHERE day IS NULL')).all())
+   db.prepare(sql(store,'UPDATE entries SET day=')).run(JSON.parse(item.data).date,item.id)
+ }
+ db.exec(schema.find(s=>s.includes('localday')))
+ const select=()=>db.prepare(list).all('2020-12-01','2020-12-31')
+ assert.equal(select().length,Number(upgrade))
+ if(upgrade)assert.deepEqual(JSON.parse(select()[0].data),record)
+ const ins=db.prepare(sql(store,'INSERT OR REPLACE INTO entries'))
+ for(let i=0;i<75;i++)ins.run('id'+i,i+1,JSON.stringify(record),'本机',record.date)
+ const notice=db.prepare(sql(store,'INSERT OR IGNORE INTO entries'))
+ notice.run('missing',81,'{}','缺金额',record.date)
+ notice.run('notice',82,JSON.stringify(record),'本机',record.date)
+ db.exec("INSERT INTO mirror VALUES(11,'2020-10-01','14:20:00','商户','购物','支出',200,'微信支付','','已在手机保存')")
+ assert.equal(select().length,76+Number(upgrade))
+ const edited={...record,date:'2021-01-01',note:'新备注'}
+ db.prepare(sql(store,'UPDATE entries SET data=')).run(JSON.stringify(edited),90,edited.date,'id1')
+ db.prepare(sql(store,'DELETE FROM entries WHERE id=')).run('id2')
+ assert.equal(select().length,74+Number(upgrade))
+ const exported=db.prepare(all).all()
+ assert.equal(exported.length,76+Number(upgrade))
+ assert.deepEqual(JSON.parse(exported[0].data),edited)
+ assert.equal(exported.at(-1).memo,'已在手机保存')
+ let batches=[]
+ for(;;){
+  const batch=db.prepare(upload).all()
+  if(!batch.length)break
+  batches.push(batch.length)
+  for(const row of batch)db.prepare(sql(store,'DELETE FROM entries WHERE id=')).run(row.id)
+ }
+ assert.deepEqual(batches,[30,30,15+Number(upgrade)])
+ assert.equal(db.prepare('SELECT count(*) AS n FROM entries').get().n,1)
+ console.log(upgrade?'Upgrade from 0.7':'New local book','OK. Month query, edit, delete, notification, export and later sync batches',batches)
+ db.close()
+}
