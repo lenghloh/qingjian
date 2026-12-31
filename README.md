@@ -1,18 +1,10 @@
 # 青简记账
 
-在 Android 手机上记录收支，离线查看明细、日历和分类统计。可以手动记一笔，也可以从截图、粘贴文字或支付通知中提取交易。电脑同步是个人版的可选功能。
+一款可离线使用的 Android 记账应用。手动记一笔，或用截图、粘贴文字和支付通知录入收支。无需账号，账单保存在手机上。
 
-## 选择版本
+**[下载青简记账 APK](https://github.com/lenghloh/qingjian/releases/latest/download/Qingjian.apk)**　·　[版本记录与校验值](https://github.com/lenghloh/qingjian/releases)　·　[从源码构建](BUILD.md)
 
-| 功能 | 朋友版 | 个人版 |
-| --- | --- | --- |
-| 本机账本、分类、统计和 CSV 导出 | 支持 | 支持 |
-| 截图和文字识别 | 在手机上处理 | 在手机上处理 |
-| 支付通知记账 | 可选 | 可选 |
-| 网络访问 | 无联网权限 | 可选局域网和 Tailscale 同步 |
-| 更新方式 | 在手机上选择新版 APK | 电脑同步服务或同签名 APK |
-
-两个版本可以同时安装，数据独立。支持 Android 8.1 及以上的 ARM64 手机。源码构建步骤见 [构建指南](BUILD.md)。
+支持 Android 8.1 及以上的 ARM64 手机。首次使用时，在系统文件管理器中打开下载的 Qingjian.apk，按提示安装。安装包不申请联网权限，记账、截图识别、日历和分类统计都可以离线使用。
 
 ## 开始使用
 
@@ -28,25 +20,7 @@
 
 ### 更新
 
-朋友版在「我的 → 版本更新 → 选择安装包」打开保存到手机的 APK。选错版本、签名不符或版本号未提高时会拒绝更新。首次更新可能需要允许安装应用。
-
-个人版可以直接安装同一签名的新版，也可以使用配对电脑提供的更新。请保管好自己的签名密钥，重新生成的密钥不能覆盖旧安装。
-
-## 可选的 Windows 账本
-
-完成个人版构建后，在项目目录运行以下命令。首次请在已连接可信局域网或 Tailscale 的电脑上操作。
-
-```powershell
-node sync.mjs --pair
-node sync.mjs
-```
-
-保留服务窗口，在另一个窗口执行 `node pair.mjs`。在个人版「我的 → 将账单同步到电脑」扫码，核对电脑地址后确认。请只扫描自己生成的二维码，不要转发二维码或配对文件。生成新邀请会替换未使用的邀请。首次同步激活新的手机后，旧手机的配对权限会失效。
-
-- 服务使用 HTTPS 和 TCP 28473。无需将此端口映射到公网。确认系统允许受信任设备连接，或使用同一 Tailscale 私网。
-- 同步包含新增、编辑和删除。已同步的删除也会传到另一端，请另外保留独立备份。
-- 用浏览器在本机打开 `我的账本.html` 查看电脑账本。首次写入后会生成本机看板数据。
-- 查看配置用 `node sync.mjs --status`，停止本地服务用 `node sync.mjs --stop`。
+下载新的 [Qingjian.apk](https://github.com/lenghloh/qingjian/releases/latest/download/Qingjian.apk)，在「我的 → 版本更新 → 选择安装包」中选中它。青简会核对包名、签名和版本号。按系统提示覆盖安装即可保留账单，无需卸载。首次更新可能需要允许安装应用。
 
 ## 数据与隐私
 
@@ -64,8 +38,8 @@ node sync.mjs
 ## 源码结构
 
 - [mobile](mobile/) 包含 Android 原生界面、SQLite、本地 OCR 和通知处理。
-- [mobile/friends](mobile/friends/) 包含朋友版独立入口和权限清单。
-- [bridge](bridge/) 包含个人版使用的 Tailscale 桥接代码。
+- [mobile/offline](mobile/offline/) 包含应用入口和权限清单。
+- [bridge](bridge/) 包含可选的 Tailscale 桥接代码。
 - [ledger.mjs](ledger.mjs) 和 [sync.mjs](sync.mjs) 负责电脑账本和同步服务。
 
 图标包含 [Tabler Icons](mobile/res/raw/tabler_license.txt) 的作品。Tailscale 的许可见 [第三方许可文件](bridge/TAILSCALE-LICENSE.txt)。其他外部依赖和版本见构建指南。

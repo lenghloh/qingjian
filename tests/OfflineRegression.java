@@ -15,7 +15,7 @@ import org.robolectric.annotation.*;
 import org.robolectric.shadows.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest=Config.NONE,sdk=35,qualifiers="w390dp-h844dp-xxhdpi")
-public class FriendRegression {
+public class OfflineRegression {
  Main s;
  @After public void cleanUp(){if(s!=null&&s.db!=null)s.db.close();Store.instance=null;}
  @Before public void start(){
@@ -39,7 +39,7 @@ public class FriendRegression {
   s.home(3);assertNull(text(root(),"分类管理"));assertNull(text(root(),"将账单同步到电脑"));
   assertNotNull(text(root(),"支付通知"));assertNotNull(text(root(),"导出账单到手机"));
   tap((View)text(root(),"版本更新").getParent());
-  assertNotNull(text(root(),"青简记账 · 朋友版"));
+  assertNotNull(text(root(),"青简记账"));
   tap(text(root(),"选择安装包"));
   Intent i=Shadows.shadowOf(s).getNextStartedActivity();
   assertEquals(Intent.ACTION_OPEN_DOCUMENT,i.getAction());assertTrue(i.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY,false));

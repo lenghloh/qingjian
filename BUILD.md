@@ -12,24 +12,24 @@
 | --- | --- |
 | [ONNX Runtime Android 1.22.0](https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar) | ARM64 推理运行时 |
 | [RapidOCR 1.4.4 的 Python wheel](https://pypi.org/project/rapidocr-onnxruntime/1.4.4/#files) | PP-OCRv4 检测与识别模型，选择 .whl 文件 |
-| [ZXing Core 3.5.3](https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar) | 个人版扫码配对，朋友版可以省略 |
+| [ZXing Core 3.5.3](https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar) | 可选的扫码配对依赖 |
 
-在项目根目录执行下列命令，把路径替换为实际下载位置。朋友版无需传入 -Zxing。
+在项目根目录执行下列命令，把路径替换为实际下载位置。默认构建无需传入 -Zxing。
 
     ./prepare-build.ps1 -Ort ../onnxruntime-android-1.22.0.aar -Rapid ../rapidocr_onnxruntime-1.4.4-py3-none-any.whl -Zxing ../core-3.5.3.jar
 
-## 2. 朋友版
+## 2. 构建青简记账
 
-    ./build.ps1 -Friends
+    ./build.ps1
 
-得到 Qingjian-Friends.apk。此版本不需要 Go、NDK、扫码配对或网络服务。
+得到 Qingjian-Android.apk。默认构建不需要 Go、NDK、扫码配对或网络服务。
 
-## 3. 个人版
+## 3. 可选扩展 · 编译电脑同步功能
 
 另需安装 bridge/go.mod 指定的 Go 工具链，将 Go 加入 PATH，并将 ANDROID_NDK_HOME 指向 Android NDK r27d。首次编译桥接库需要下载 Go 模块。
 
     ./build-mesh.ps1
-    ./build.ps1
+    ./build.ps1 -WithSync
 
 得到 Qingjian.apk。需要使用 Windows 端旧版截图识别接口时，可另外运行 ./build-ocr.ps1。手机端 OCR 不需要该接口。
 
@@ -39,8 +39,25 @@
 
     node check-local.mjs
 
-该测试在内存中检查账本升级、查询、编辑、导出及同步分批。tests 目录包含 Android 15 的 Robolectric 回归测试，分别对应两个版本。运行时使用 JUnit 4 和 Robolectric 4.14.1，个人版测试需要测试目录中独立生成的 X.509 测试证书 desktop.cer。请勿使用或提交真实配对文件。
+该测试在内存中检查账本升级、查询、编辑、导出及同步分批。tests 目录包含 Android 15 的 Robolectric 回归测试，覆盖离线记账和同步流程。运行时使用 JUnit 4 和 Robolectric 4.14.1，同步测试需要测试目录中独立生成的 X.509 测试证书 desktop.cer。请勿使用或提交真实配对文件。
 
 ## 5. 本地运行
 
-参见 [使用说明](README.md)。个人版首次配对所用的地址和证书由本机二维码提供，构建无需读取电脑配对信息。旧版手机尚未升级时可以运行 node pair.mjs --legacy 生成旧格式配对码。
+参见 [使用说明](README.md)。首次配对所用的地址和证书由本机二维码提供，构建无需读取电脑配对信息。旧版手机尚未升级时可以运行 node pair.mjs --legacy 生成旧格式配对码。
+
+## 可选的 Windows 账本
+
+使用 -WithSync 构建后，在项目目录运行以下命令。首次请在已连接可信局域网或 Tailscale 的电脑上操作。
+
+```powershell
+node sync.mjs --pair
+node sync.mjs
+```
+
+保留服务窗口，在另一个窗口执行 `node pair.mjs`。在手机「我的 → 将账单同步到电脑」扫码，核对电脑地址后确认。请只扫描自己生成的二维码，不要转发二维码或配对文件。生成新邀请会替换未使用的邀请。首次同步激活新的手机后，旧手机的配对权限会失效。
+
+- 服务使用 HTTPS 和 TCP 28473。无需将此端口映射到公网。确认系统允许受信任设备连接，或使用同一 Tailscale 私网。
+- 同步包含新增、编辑和删除。已同步的删除也会传到另一端，请另外保留独立备份。
+- 用浏览器在本机打开 `我的账本.html` 查看电脑账本。首次写入后会生成本机看板数据。
+- 查看配置用 `node sync.mjs --status`，停止本地服务用 `node sync.mjs --stop`。
+

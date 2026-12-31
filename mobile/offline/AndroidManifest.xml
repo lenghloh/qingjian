@@ -1,16 +1,16 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.qingjian.friends" android:versionCode="1" android:versionName="1.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.qingjian.friends" android:versionCode="2" android:versionName="1.3.1">
  <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <queries>
   <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
  </queries>
- <application android:extractNativeLibs="true" android:label="青简记账·朋友版" android:icon="@drawable/icon" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+ <application android:extractNativeLibs="true" android:label="青简记账" android:icon="@drawable/icon" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
   <activity android:name="cn.qingjian.book.Main" android:exported="true" android:launchMode="singleTop">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
    <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="image/*"/></intent-filter>
    <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
   </activity>
-  <service android:name="cn.qingjian.book.Listen" android:label="青简记账·朋友版" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+  <service android:name="cn.qingjian.book.Listen" android:label="青简记账" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
    <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
   </service>
   <provider android:name="cn.qingjian.book.ApkProvider" android:authorities="cn.qingjian.friends.updates" android:exported="false" android:grantUriPermissions="true"/>

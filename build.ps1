@@ -1,4 +1,5 @@
-param([string]$VersionName='', [switch]$Friends)
+param([string]$VersionName='', [switch]$WithSync)
+$offline = !$WithSync
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Set-Location $PSScriptRoot
@@ -7,8 +8,8 @@ $buildid=[guid]::NewGuid()
 $b='.build/android-15'
 $api='.build/android-35/android.jar'
 # 每次构建自动递增 versionCode，手机端据此发现并安装新版
-$edition=if($Friends){'Qingjian-Friends'}else{'Qingjian'}
-$manifest=if($Friends){Resolve-Path 'mobile/friends/AndroidManifest.xml'}else{Resolve-Path 'mobile/AndroidManifest.xml'}
+$edition=if($offline){'Qingjian-Android'}else{'Qingjian'}
+$manifest=if($offline){Resolve-Path 'mobile/offline/AndroidManifest.xml'}else{Resolve-Path 'mobile/AndroidManifest.xml'}
 $work=".build/package-$buildid"
 New-Item -ItemType Directory -Force $work | Out-Null
 $xml=[IO.File]::ReadAllText($manifest)
@@ -25,19 +26,19 @@ Copy-Item '.build/ocr/rapidocr_onnxruntime/models/ch_PP-OCRv4_det_infer.onnx' ".
 Copy-Item '.build/ocr/rapidocr_onnxruntime/models/ch_PP-OCRv4_rec_infer.onnx' ".build/assets-$buildid/rec.onnx" -Force
 Copy-Item '.build/ocr/jni/arm64-v8a/libonnxruntime.so' '.build/lib/arm64-v8a/libonnxruntime.so' -Force
 Copy-Item '.build/ocr/jni/arm64-v8a/libonnxruntime4j_jni.so' '.build/lib/arm64-v8a/libonnxruntime4j_jni.so' -Force
-if(!$Friends){Invoke-Checked "$j/javac.exe" -encoding UTF-8 -cp .build/zxing.jar -d .build PairCode.java}
+if(!$offline){Invoke-Checked "$j/javac.exe" -encoding UTF-8 -cp .build/zxing.jar -d .build PairCode.java}
 $vectors=".build/vectors-$buildid"
 Invoke-Checked node prepare-icons.mjs $vectors
 Invoke-Checked "$b/aapt2.exe" compile --dir "$vectors/res" -o "$vectors/icons.zip"
 Invoke-Checked "$b/aapt2.exe" compile --dir mobile/res -o .build/res.zip
 Invoke-Checked "$b/aapt2.exe" link -A ".build/assets-$buildid" -I $api --manifest "$work/AndroidManifest.xml" -o "$work/app.apk" .build/res.zip "$vectors/icons.zip"
 $sources=@(Get-ChildItem mobile/*.java | Where-Object {
- !$Friends -or $_.Name -notin @("Main.java","Store.java","Scan.java","Mesh.java","Sync.java","Inbox.java")
+ !$offline -or $_.Name -notin @("Main.java","Store.java","Scan.java","Mesh.java","Sync.java","Inbox.java")
 } | ForEach-Object {$_.FullName})
 $libs=@(".build/ocr/classes.jar")
 $native=@("lib/arm64-v8a/libonnxruntime.so","lib/arm64-v8a/libonnxruntime4j_jni.so")
-if($Friends){
- $sources+=@(Get-ChildItem mobile/friends/*.java | ForEach-Object {$_.FullName})
+if($offline){
+ $sources+=@(Get-ChildItem mobile/offline/*.java | ForEach-Object {$_.FullName})
 }else{
  $libs+=".build/zxing.jar"
  $native+="lib/arm64-v8a/libqingmesh.so"
@@ -65,12 +66,12 @@ Invoke-Checked "$j/java.exe" -jar "$b/lib/apksigner.jar" sign --ks .private/mobi
 Invoke-Checked "$j/java.exe" -jar "$b/lib/apksigner.jar" verify --verbose "$work/verified.apk"
 $zip=[IO.Compression.ZipFile]::OpenRead("$PWD/$work/verified.apk")
 try{
- if($Friends -and ($zip.GetEntry('assets/desktop.cer') -or $zip.GetEntry('lib/arm64-v8a/libqingmesh.so'))){throw '朋友版包含个人版资源'}
+ if($offline -and ($zip.GetEntry('assets/desktop.cer') -or $zip.GetEntry('lib/arm64-v8a/libqingmesh.so'))){throw '离线包包含同步资源'}
  foreach($entry in $zip.Entries){
   if($entry.FullName.StartsWith('assets/') -and $entry.FullName -cnotin @('assets/det.onnx','assets/rec.onnx')){throw '安装包中发现未批准的资源'}
  }
 }finally{$zip.Dispose()}
-# 只发布已通过签名与资源检查的包，朋友版绝不替换个人版更新源。
+# 只发布已通过签名与资源检查的包，默认产物与同步服务使用的安装包分别保存。
 [IO.File]::WriteAllText($manifest,$xml,[Text.UTF8Encoding]::new($false))
 $target="$PWD/$edition.apk"
 if(Test-Path -LiteralPath $target){[IO.File]::Replace("$PWD/$work/verified.apk",$target,"$PWD/$work/previous.apk")}

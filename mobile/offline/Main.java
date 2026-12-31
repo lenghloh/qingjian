@@ -23,10 +23,10 @@ public class Main extends BookActivity{
   try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(PackageManager.NameNotFoundException ignored){}
   space(col,12);
   LinearLayout card=layout(false);card.setBackground(cardBg(18));card.setPadding(pad,pad,pad,pad);
-  card.addView(label("青简记账 · 朋友版",16,INK,true));space(card,6);
+  card.addView(label("青简记账",16,INK,true));space(card,6);
   card.addView(label("当前版本  "+version,14,GREEN,true));col.addView(card);
   space(col,10);
-  txt("先将收到的朋友版 APK 保存到手机，再选择文件。通过校验后，按系统提示更新即可保留本机账单。",14);
+  txt("先将新版 APK 保存到手机，再选择文件。通过校验后，按系统提示更新即可保留本机账单。",14);
   space(col,8);
   if(checking)txt("正在校验安装包…",15);
   else button("选择安装包",v->chooseApk());
@@ -39,7 +39,7 @@ public class Main extends BookActivity{
  }
  static String problem(PackageInfo current,PackageInfo next){
   if(next==null)return "无法读取安装包，请选择完整的 APK 文件";
-  if(!current.packageName.equals(next.packageName))return "请选择青简记账朋友版安装包";
+  if(!current.packageName.equals(next.packageName))return "请选择青简记账安装包";
   if(current.signatures==null||current.signatures.length==0||!Arrays.equals(current.signatures,next.signatures))
    return "安装包签名不一致，已停止更新";
   if(next.versionCode<=current.versionCode)return "所选版本不高于当前版本，无需更新";
