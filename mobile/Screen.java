@@ -213,10 +213,11 @@ abstract class Screen extends Activity{
   if(addStep==1){
    LinearLayout image=importButton("识别",m().ocrBusy?"处理中…":"选择截图",v->m().selectImage());
    image.setEnabled(!m().ocrBusy);fill(bar,image);space(bar,8);
-   fill(bar,importButton("粘贴","粘贴文字",v->m().pasteText()));space(bar,6);
    TextView cancel=label("取消",15,SUB,true);cancel.setGravity(Gravity.CENTER);cancel.setMinHeight(dp(50));
-   cancel.setBackground(pressFillBg(0x00000000,0x160d6b5d,14));
-   cancel.setOnClickListener(v->{hideSoft();addStep=0;draw();});pressable(cancel);bar.addView(cancel,size(dp(58),-2));
+   cancel.setBackground(pressFillBg(SUBTLE,0x180d6b5d,15));
+   cancel.setOnClickListener(v->{hideSoft();addStep=0;draw();});pressable(cancel);bar.addView(cancel,size(dp(64),-2));
+   space(bar,8);
+   fill(bar,importButton("粘贴","粘贴文字",v->m().pasteText()));
   }else{
    TextView change=chip("重选分类",v->{hideSoft();addStep=1;draw();});
    change.setBackground(pressFillBg(MINT,0x220d6b5d,15));change.setMinHeight(dp(52));bar.addView(change);space(bar,10);

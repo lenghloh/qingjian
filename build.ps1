@@ -31,9 +31,9 @@ $vectors=".build/vectors-$buildid"
 Invoke-Checked node prepare-icons.mjs $vectors
 Invoke-Checked "$b/aapt2.exe" compile --dir "$vectors/res" -o "$vectors/icons.zip"
 Invoke-Checked "$b/aapt2.exe" compile --dir mobile/res -o .build/res.zip
-Invoke-Checked "$b/aapt2.exe" link -A ".build/assets-$buildid" -I $api --manifest "$work/AndroidManifest.xml" -o "$work/app.apk" .build/res.zip "$vectors/icons.zip"
+Invoke-Checked "$b/aapt2.exe" link --java "$work/generated" -A ".build/assets-$buildid" -I $api --manifest "$work/AndroidManifest.xml" -o "$work/app.apk" .build/res.zip "$vectors/icons.zip"
 $sources=@(Get-ChildItem mobile/*.java | Where-Object {
- !$offline -or $_.Name -notin @("Main.java","Store.java","Scan.java","Mesh.java","Sync.java","Inbox.java")
+ !$offline -or $_.Name -notin @("Main.java","Store.java","Scan.java","Mesh.java","Sync.java","Inbox.java","QuickWidget.java","TodayWidget.java")
 } | ForEach-Object {$_.FullName})
 $libs=@(".build/ocr/classes.jar")
 $native=@("lib/arm64-v8a/libonnxruntime.so","lib/arm64-v8a/libonnxruntime4j_jni.so")
@@ -44,6 +44,7 @@ if($offline){
  $native+="lib/arm64-v8a/libqingmesh.so"
 }
 $sources+=(Resolve-Path "$vectors/IconCatalog.java").Path
+if(!$offline){$sources+=(Resolve-Path "$work/generated/cn/qingjian/book/R.java").Path}
 Invoke-Checked "$j/javac.exe" -encoding UTF-8 -source 8 -target 8 -classpath ($libs -join ";") -bootclasspath "$api;$b/core-lambda-stubs.jar" -d ".build/classes-$buildid" @sources
 [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path ".build/classes-$buildid").Path, "$PWD/.build/classes-$buildid.jar")
 Invoke-Checked "$j/java.exe" -cp "$b/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib $api --output $work ".build/classes-$buildid.jar" @libs

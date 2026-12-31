@@ -1,0 +1,15 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+ android:id="@+id/tx_root" android:layout_width="match_parent" android:layout_height="wrap_content"
+ android:gravity="center_vertical" android:paddingVertical="2dp">
+ <ImageView android:id="@+id/tx_icon" android:layout_width="16dp" android:layout_height="16dp"
+  android:layout_marginEnd="6dp" android:scaleType="fitCenter" android:contentDescription="分类图标"/>
+ <TextView android:id="@+id/tx_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+  android:layout_marginEnd="6dp" android:textColor="#FFFFFF" android:textSize="12dp"
+  android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end"/>
+ <TextView android:id="@+id/tx_meta" android:layout_width="wrap_content" android:layout_height="wrap_content"
+  android:layout_marginEnd="7dp" android:textColor="#B4DDD0" android:textSize="10.5dp"
+  android:includeFontPadding="false" android:singleLine="true" android:visibility="gone"/>
+ <TextView android:id="@+id/tx_amount" android:layout_width="wrap_content" android:layout_height="wrap_content"
+  android:gravity="end" android:textStyle="bold" android:textColor="#FFFFFF" android:textSize="12dp"
+  android:includeFontPadding="false" android:singleLine="true"/>
+</LinearLayout>

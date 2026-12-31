@@ -12,7 +12,26 @@ import java.io.InputStream;
 import java.util.*;
 import org.json.*;
 public class Main extends BookActivity{
- @Override void editionRow(LinearLayout card){settingsRow(card,"将账单同步到电脑",v->openEdition());}
+ @Override void receiveIntent(){
+  String action=getIntent().getAction();
+  if(!TodayWidget.OPEN.equals(action)&&!QuickWidget.OUT.equals(action)&&!QuickWidget.IN.equals(action)){super.receiveIntent();return;}
+  getIntent().setAction(Intent.ACTION_MAIN);
+  Runnable open=()->{
+   hideSoft();tab=0;editionPage=false;selecting=false;selected.clear();
+   filter=query="";flow="all";limit=40;
+   if(TodayWidget.OPEN.equals(action)){month=Calendar.getInstance();tab=0;addStep=0;return;}
+   addStep=1;addType=QuickWidget.IN.equals(action)?"收入":"支出";
+   addAmount="0";addCat=addNoteText="";addDate=Calendar.getInstance();
+  };
+  if(addStep==2&&(!"0".equals(addAmount)||!addNoteText.isEmpty())){
+   new AlertDialog.Builder(this).setTitle("当前账单还没保存")
+    .setNegativeButton("继续编辑",null).setPositiveButton("放弃并新建",(d,i)->{open.run();draw();}).show();
+  }else open.run();
+ }
+ @Override void editionRow(LinearLayout card){
+  settingsRow(card,"桌面小组件",v->QuickWidget.settings(this));
+  settingsRow(card,"将账单同步到电脑",v->openEdition());
+ }
  @Override boolean isEditionAction(String s){return s.startsWith("立即同步")||s.startsWith("扫码开启")||s.startsWith("恢复同步");}
  @Override boolean isDangerAction(String s){return s.startsWith("取消配对");}
  @Override String editionTitle(){return "电脑同步";}
@@ -32,7 +51,7 @@ public class Main extends BookActivity{
   watch=new Sync.Watch(db);new Thread(watch).start();
  }
  protected void onStart(){
-  super.onStart();db.prefs.registerOnSharedPreferenceChangeListener(onChange);watch();
+  super.onStart();TodayWidget.changed(this);db.prefs.registerOnSharedPreferenceChangeListener(onChange);watch();
   if(db.syncEnabled()&&System.currentTimeMillis()-db.prefs.getLong("pull",0)>120000)db.schedule();
  }
  protected void onStop(){if(watch!=null)watch.close();db.prefs.unregisterOnSharedPreferenceChangeListener(onChange);super.onStop();}

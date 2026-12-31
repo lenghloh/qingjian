@@ -54,6 +54,7 @@ class Store extends LocalStore{
    if(!c.moveToFirst())return;
    if("remove".equals(c.getString(0)))getWritableDatabase().execSQL("DELETE FROM mirror WHERE id=?",new Object[]{pc});
    else applyFields(getWritableDatabase(),pc,new JSONObject(c.getString(1)));
+   TodayWidget.changed(ctx);
   }catch(Exception ignored){}
  }
  void applyPage(JSONObject page,boolean last)throws Exception{
@@ -77,8 +78,9 @@ class Store extends LocalStore{
    if(last)db.execSQL("UPDATE entries SET state='已同步' WHERE state='已上传'");
    db.setTransactionSuccessful();
   }finally{db.endTransaction();}
+  TodayWidget.changed(ctx);
  }
- void set(String id,String state){getWritableDatabase().execSQL("UPDATE entries SET state=? WHERE id=?",new Object[]{state,id});}
+ void set(String id,String state){getWritableDatabase().execSQL("UPDATE entries SET state=? WHERE id=?",new Object[]{state,id});TodayWidget.changed(ctx);}
  // ---- 手机账单 ----
  void confirmLocal(String id,long pc,JSONObject data,String sent)throws Exception{
   SQLiteDatabase db=getWritableDatabase();db.beginTransactionNonExclusive();
@@ -90,6 +92,7 @@ class Store extends LocalStore{
    db.execSQL("DELETE FROM entries WHERE id=?",new Object[]{id});
    db.setTransactionSuccessful();
   }finally{db.endTransaction();}
+  TodayWidget.changed(ctx);
  }
  void dropLocal(String id){deleteLocal(id);}
  // ---- 对电脑已有记录的修改/删除（离线排队） ----
@@ -104,7 +107,9 @@ class Store extends LocalStore{
   if(remove)db.execSQL("DELETE FROM mirror WHERE id=?",new Object[]{pc});else applyFields(db,pc,merged);
   schedule();
  }
+ void deleteLocal(String id){super.deleteLocal(id);TodayWidget.changed(ctx);}
  void schedule(){
+  TodayWidget.changed(ctx);
   if(!syncEnabled())return;
   JobScheduler js=ctx.getSystemService(JobScheduler.class);
   if(js.getPendingJob(71)==null)js.schedule(new JobInfo.Builder(71,new ComponentName(ctx,Sync.class))
