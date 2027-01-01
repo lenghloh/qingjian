@@ -17,7 +17,7 @@ public class Main extends BookActivity{
   if(!TodayWidget.OPEN.equals(action)&&!QuickWidget.OUT.equals(action)&&!QuickWidget.IN.equals(action)){super.receiveIntent();return;}
   getIntent().setAction(Intent.ACTION_MAIN);
   Runnable open=()->{
-   hideSoft();tab=0;editionPage=false;selecting=false;selected.clear();
+   hideSoft();tab=0;editionPage=false;shotsPage=false;selecting=false;selected.clear();
    filter=query="";flow="all";limit=40;
    if(TodayWidget.OPEN.equals(action)){month=Calendar.getInstance();tab=0;addStep=0;return;}
    addStep=1;addType=QuickWidget.IN.equals(action)?"收入":"支出";
@@ -30,7 +30,11 @@ public class Main extends BookActivity{
  }
  @Override void editionRow(LinearLayout card){
   settingsRow(card,"桌面小组件",v->QuickWidget.settings(this));
+  addCardDivider(card);
   settingsRow(card,"将账单同步到电脑",v->openEdition());
+ }
+ @Override void updateSection(){
+  if(db.syncEnabled()){space(col,16);txt("软件更新",17);updateCard();}
  }
  @Override boolean isEditionAction(String s){return s.startsWith("立即同步")||s.startsWith("扫码开启")||s.startsWith("恢复同步");}
  @Override boolean isDangerAction(String s){return s.startsWith("取消配对");}
@@ -39,24 +43,30 @@ public class Main extends BookActivity{
   if(!db.syncEnabled())return super.deletionWarning(single);
   return single?"同步后也会从电脑移除。":"手机和电脑账本会一起删除，不可恢复。";
  }
+
  Sync.Watch watch;
  boolean pendingInstall;
  final SharedPreferences.OnSharedPreferenceChangeListener onChange=(prefs,name)->{
-  if("update".equals(name)&&db!=null&&db.visible&&!isDestroyed())runOnUiThread(()->{if(!isDestroyed()&&db.visible&&addStep==0&&tab==3&&editionPage&&db.syncEnabled())draw();});
+  if(("update".equals(name)||"pcUpdateCheck".equals(name))&&db!=null&&db.visible&&!isDestroyed())
+   runOnUiThread(()->{if(!isDestroyed()&&db.visible&&addStep==0&&tab==3&&!editionPage&&!shotsPage)draw();});
  };
  protected void onCreate(Bundle b){super.onCreate(b);db.periodic();}
  void watch(){
-  if(watch!=null)watch.close();
-  if(!db.syncEnabled()||db.prefs.getBoolean("meshOnly",false)||db.prefs.getString("pair","").contains("\"invite\""))return;
-  watch=new Sync.Watch(db);new Thread(watch).start();
+  // 电脑推送更新统一改为每 24 小时自动检查，不再维持前台常驻长轮询。
+  if(watch!=null){watch.close();watch=null;}
  }
  protected void onStart(){
-  super.onStart();TodayWidget.changed(this);db.prefs.registerOnSharedPreferenceChangeListener(onChange);watch();
+  super.onStart();TodayWidget.changed(this);QuickWidget.changed(this);db.prefs.registerOnSharedPreferenceChangeListener(onChange);watch();
   if(db.syncEnabled()&&System.currentTimeMillis()-db.prefs.getLong("pull",0)>120000)db.schedule();
  }
  protected void onStop(){if(watch!=null)watch.close();db.prefs.unregisterOnSharedPreferenceChangeListener(onChange);super.onStop();}
  protected void onResume(){
   super.onResume();
+  if(PayReview.EDIT.equals(getIntent().getAction())&&getIntent().getData()!=null){
+   String key=getIntent().getData().getLastPathSegment();getIntent().setAction(Intent.ACTION_MAIN).setData(null);
+   if(key!=null&&key.matches("[a-f0-9-]{36}"))PayReview.edit(this,key);return;
+  }
+
   if(db.syncEnabled()&&getIntent().getBooleanExtra("installUpdate",false)){getIntent().removeExtra("installUpdate");installUpdate();}
   else if(db.syncEnabled()&&pendingInstall&&canInstall()){pendingInstall=false;installUpdate();}
  }
@@ -114,7 +124,6 @@ public class Main extends BookActivity{
    Switch sw=new Switch(this);sw.setText("允许后台任务使用移动网络");sw.setChecked(db.prefs.getBoolean("remote",true));col.addView(sw);
    sw.setOnCheckedChangeListener((v,on)->{db.prefs.edit().putBoolean("remote",on).apply();getSystemService(JobScheduler.class).cancel(71);getSystemService(JobScheduler.class).cancel(72);db.periodic();if(db.pending())db.schedule();});
    space(col,8);
-   updateCard();
    button("取消配对",v->{
     pauseSync();
     db.prefs.edit().remove("pausedPair").remove("pull").putBoolean("unpaired",true).apply();
@@ -133,22 +142,21 @@ public class Main extends BookActivity{
   JSONObject up=null;
   try{if(db.prefs.contains("update"))up=new JSONObject(db.prefs.getString("update",""));}catch(Exception ignored){}
   boolean ready=up!=null&&up.optInt("version")>cur;
-  space(col,8);
   LinearLayout card=layout(false);card.setPadding(dp(16),dp(15),dp(16),dp(15));card.setBackground(cardBg(20));elevate(card,1.5f);
-  LinearLayout h=layout(true);fill(h,label("自动更新",16,INK,true));
-  long pull=db.prefs.getLong("pull",0);
+  LinearLayout h=layout(true);fill(h,label("电脑推送更新",16,INK,true));
+  long checked=db.prefs.getLong("pcUpdateCheck",db.prefs.getLong("pull",0));
   boolean retryUpdate=!ready&&db.prefs.getBoolean("updateRetry",false);
-  String badge=retryUpdate?"更新待重试":ready?"新版 "+up.optString("name")+" 已就绪":(pull>0?"已是最新":"等待电脑推送");
+  String badge=retryUpdate?"更新待重试":ready?"新版 "+up.optString("name")+" 已就绪":(checked>0?"已是最新":"等待电脑推送");
   TextView tag=label(badge,11,ready?WHITE:GREEN,true);tag.setPadding(dp(10),dp(4),dp(10),dp(4));tag.setBackground(box(ready?GREEN:MINT,99));h.addView(tag);card.addView(h);
   space(card,8);
-  card.addView(num(label("当前版本 "+curName+"（"+cur+"）"+(pull>0?" · 上次检查 "+fmt("HH:mm",new Date(pull)):""),13,SUB,false)));
+  card.addView(num(label("当前版本 "+curName+"（"+cur+"）"+(checked>0?" · 上次检查 "+fmt("M/d HH:mm",new Date(checked)):""),13,SUB,false)));
   space(card,5);
-  TextView desc=label(retryUpdate?"新版下载或校验未完成，不影响账单同步。点「检查更新」重试。":ready?"电脑已把新版推送到手机并下载校验完成，点「立即更新」即可安装，账单数据保留。":"电脑端更新后会自动推送到这里，手机校验后一键安装，不用再找安装包。",12,MUTED,false);
+  TextView desc=label(retryUpdate?"新版下载或校验未完成，不影响账单同步。点「检查更新」重试。":ready?"电脑已把新版推送到手机并下载校验完成，点「立即更新」即可安装，账单数据保留。":"每 24 小时自动检查一次电脑推送更新，手机校验后一键安装，也可随时手动检查。",12,MUTED,false);
   desc.setLineSpacing(dp(3),1f);card.addView(desc);
   space(card,12);
   LinearLayout btns=layout(true);
   TextView check=label("检查更新",14,INK,true);check.setGravity(Gravity.CENTER);check.setPadding(0,dp(12),0,dp(12));check.setBackground(pressFillBg(SUBTLE,0x180d6b5d,13));
-  check.setOnClickListener(v->{if(!busy){say("正在向电脑检查新版…");send();}});pressable(check);
+  check.setOnClickListener(v->checkPcUpdate());pressable(check);
   fill(btns,check);space(btns,8);
   TextView install=label(retryUpdate?"等待下载":ready?"立即更新到 "+up.optString("name"):"已是最新",14,ready?WHITE:MUTED,true);install.setGravity(Gravity.CENTER);install.setPadding(0,dp(12),0,dp(12));install.setBackground(ready?pressFillBg(GREEN,0x30ffffff,13):box(SUBTLE,13));
   install.setOnClickListener(v->{if(ready)installUpdate();});if(ready)pressable(install);
@@ -160,7 +168,7 @@ public class Main extends BookActivity{
    perm.setOnClickListener(v->startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName()))));
    card.addView(perm);
   }
-  col.addView(card);space(col,10);
+  col.addView(card);
  }
  boolean canInstall(){return Build.VERSION.SDK_INT<26||getPackageManager().canRequestPackageInstalls();}
  void installUpdate(){
@@ -183,6 +191,23 @@ public class Main extends BookActivity{
    startActivity(i);
    say("请在系统弹窗点「更新」，账单会保留");
   }catch(Exception e){say("无法启动安装，请重试");}
+ }
+ void checkPcUpdate(){
+  if(busy||!db.syncEnabled())return;
+  busy=true;say("正在向电脑检查新版…");
+  new Thread(()->{
+   Sync.send(db,false,true);
+   runOnUiThread(()->{
+    busy=false;
+    if(isDestroyed()||!db.visible||!db.syncEnabled())return;
+    if(addStep==0&&tab==3)draw();
+    int cur=0;try{cur=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;}catch(Exception ignored){}
+    JSONObject up=null;try{if(db.prefs.contains("update"))up=new JSONObject(db.prefs.getString("update",""));}catch(Exception ignored){}
+    if(up!=null&&up.optInt("version")>cur)say("新版 "+up.optString("name")+" 已就绪");
+    else if(db.prefs.getBoolean("updateRetry",false))say("更新包下载未完成，请稍后重试");
+    else say("已是最新版本");
+   });
+  }).start();
  }
  void send(){
   if(busy||!db.syncEnabled())return;

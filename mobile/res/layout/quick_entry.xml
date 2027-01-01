@@ -7,9 +7,9 @@
   <ImageView android:id="@+id/expense_bg" android:layout_width="match_parent" android:layout_height="match_parent"
    android:scaleType="fitXY" android:src="@drawable/quick_expense"/>
   <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center">
-  <ImageView android:layout_width="24dp" android:layout_height="0dp" android:layout_weight="1"
+  <ImageView android:id="@+id/expense_icon" android:layout_width="24dp" android:layout_height="0dp" android:layout_weight="1"
    android:scaleType="centerInside" android:layout_gravity="center_horizontal" android:src="@drawable/arrow_expense"/>
-  <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center"
+  <TextView android:id="@+id/expense_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center"
    android:text="支出" android:textColor="#A44520" android:textSize="13sp" android:textStyle="bold"
    android:includeFontPadding="false" android:singleLine="true" android:layout_marginBottom="5dp"/>
  </LinearLayout></FrameLayout>
@@ -20,9 +20,9 @@
   <ImageView android:id="@+id/income_bg" android:layout_width="match_parent" android:layout_height="match_parent"
    android:scaleType="fitXY" android:src="@drawable/quick_income"/>
   <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center">
-  <ImageView android:layout_width="24dp" android:layout_height="0dp" android:layout_weight="1"
+  <ImageView android:id="@+id/income_icon" android:layout_width="24dp" android:layout_height="0dp" android:layout_weight="1"
    android:scaleType="centerInside" android:layout_gravity="center_horizontal" android:src="@drawable/arrow_income"/>
-  <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center"
+  <TextView android:id="@+id/income_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center"
    android:text="收入" android:textColor="#07634F" android:textSize="13sp" android:textStyle="bold"
    android:includeFontPadding="false" android:singleLine="true" android:layout_marginBottom="5dp"/>
  </LinearLayout></FrameLayout>

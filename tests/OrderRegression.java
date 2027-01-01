@@ -36,6 +36,100 @@ public class OrderRegression {
   s.db.prefs.edit().putString("identity",cert).apply();
   assertEquals(cert,scanner.connect("QJ7~"+payload).getString("cert"));
  }
+ @Test public void dailyTotals()throws Exception{
+  String day="2026-03-20";
+  JSONObject x=new JSONObject().put("date",day).put("category","餐饮/午餐").put("cents",2400).put("merchant","sample");
+  s.db.insertLocal("a",x);
+  s.db.insertLocal("b",new JSONObject(x.toString()).put("type","退款").put("cents",500));
+  s.db.insertLocal("c",new JSONObject(x.toString()).put("type","收入"));
+  s.db.insertLocal("d",new JSONObject(x.toString()).put("type","转账"));
+  s.db.insertLocal("e",new JSONObject(x.toString()).put("date","2026-03-19"));
+  s.db.confirmLocal("a",91,x,x.toString());
+  s.db.insertLocal("f",new JSONObject(x.toString()).put("category","交通").put("cents",2000));
+  TodayWidget.Summary t=TodayWidget.read(s.db,day);
+  assertEquals(3900,t.total);assertEquals(2,t.count);assertEquals("交通",t.order.get(0));
+  assertEquals(1900L,(long)t.groups.get("餐饮"));
+  s.db.deleteLocal("f");assertEquals(1900,TodayWidget.read(s.db,day).total);
+  assertEquals(0,TodayWidget.read(s.db,"2026-03-21").total);
+ }
+ @Test public void dailySizes(){
+  TodayWidget.Summary t=new TodayWidget.Summary();t.add("支出","餐饮",2100,"12:00","店铺","");t.rank();
+  Bundle options=new Bundle();
+  options.putParcelableArrayList(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_SIZES,new java.util.ArrayList<>(java.util.Arrays.asList(new android.util.SizeF(260,140),new android.util.SizeF(390,220))));
+  assertNotNull(TodayWidget.layout(s,t,"2026-03-20",options,1));
+  s.home(3);s.onNewIntent(new android.content.Intent(TodayWidget.OPEN));s.draw();assertEquals(0,s.tab);
+ }
+ @Test public void transparency(){
+  assertEquals(0,QuickWidget.alpha(100));assertEquals(255,QuickWidget.alpha(0));assertEquals(128,QuickWidget.alpha(50));
+  s.home(3);tap((View)text(root(),"桌面小组件").getParent());
+  find(dialog().getWindow().getDecorView(),SeekBar.class,null).setProgress(64);
+  tap(text(dialog().getWindow().getDecorView(),"应用到全部"));assertEquals(64,s.db.prefs.getInt("todayTransparency",-1));
+ }
+ @Test public void payTriggers(){
+  assertNull(PayAssist.channel("other"));assertEquals("支付宝",PayAssist.channel("com.eg.android.AlipayGphone"));
+  assertTrue(PayAssist.entry("","扫一扫"));assertTrue(PayAssist.entry("","付款码"));
+  assertTrue(PayAssist.entry("com.tencent.mm.plugin.scanner.ui.BaseScanUI",""));
+  assertFalse(PayAssist.entry("","扫码登录"));assertFalse(PayAssist.entry("","向朋友发送付款码"));
+  long t=System.currentTimeMillis();Store d=s.db;
+  PayReview.arm(d,"微信支付",t);assertFalse(PayReview.armed(d,"微信支付",t));
+  d.prefs.edit().putBoolean("active",true).putBoolean("scanReview",true).apply();
+  PayReview.arm(d,"微信支付",t);
+  assertTrue(PayReview.armed(d,"微信支付",t+100));assertFalse(PayReview.armed(d,"支付宝",t+100));
+  assertFalse(PayReview.armed(d,"微信支付",t+180000));assertEquals(0,d.count("SELECT count(*) FROM entries"));
+ }
+ @Test public void payServiceFlow()throws Exception{
+  Store d=s.db;d.prefs.edit().putBoolean("active",true).putBoolean("scanReview",true).apply();
+  PayAssist svc=Robolectric.buildService(PayAssist.class).create().get();
+  android.view.accessibility.AccessibilityEvent e=android.view.accessibility.AccessibilityEvent.obtain(1);
+  e.setPackageName("com.eg.android.AlipayGphone");e.getText().add("收付款");svc.onAccessibilityEvent(e);
+  assertTrue(PayReview.armed(d,"支付宝",System.currentTimeMillis()));
+  Listen service=Robolectric.buildService(Listen.class).create().get();
+  Notification n=new Notification.Builder(s,"test").setContentTitle("支付宝").setContentText("支付成功 ¥29.90，商户：咖啡店").build();
+  service.onNotificationPosted(new android.service.notification.StatusBarNotification("com.eg.android.AlipayGphone","com.eg.android.AlipayGphone",1,null,1000,1,0,n,android.os.Process.myUserHandle(),System.currentTimeMillis()));
+  service.worker.submit(()->{}).get();service.worker.shutdown();
+  assertEquals(0,d.count("SELECT count(*) FROM entries"));assertEquals(1,d.count("SELECT count(*) FROM pay_review WHERE cents=2990 AND data IS NOT NULL"));
+  NotificationManager nm=s.getSystemService(NotificationManager.class);
+  for(android.service.notification.StatusBarNotification posted:nm.getActiveNotifications())if(posted.getId()==502){
+   assertEquals(3,posted.getNotification().actions.length);return;
+  }
+  fail("Missing confirmation notification");
+ }
+ @Test public void payConfirmOnce()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();d.prefs.edit().putBoolean("active",true).putBoolean("scanReview",true).apply();
+  PayReview.arm(d,"微信支付",t);String[] f=Parse.read("微信支付","付款成功 ¥12.30，商家：瑞幸咖啡");
+  PayReview.route(d,"one","微信支付",t,t,f);PayReview.route(d,"two","银行",t+100,t,f);
+  assertNull(d.local("one"));assertNull(PayReview.get(d,"two"));
+  assertEquals(1230,PayReview.get(d,"one").getLong("cents"));
+  assertTrue(PayReview.finish(d,"one",null,false));assertFalse(PayReview.finish(d,"one",null,false));
+  assertEquals(1230,d.local("one").getLong("cents"));assertEquals(1,d.count("SELECT count(*) FROM entries"));
+ }
+ @Test public void paySkipAndUpdate()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();d.prefs.edit().putBoolean("active",true).putBoolean("scanReview",true).apply();
+  PayReview.arm(d,"支付宝",t);
+  PayReview.offer(d,"x","支付宝",t,t,new String[]{"","","待分类"});
+  assertFalse(PayReview.finish(d,"x",null,false));
+  PayReview.offer(d,"y","支付宝",t+500,t,new String[]{"23","店铺","购物"});
+  assertEquals(2300,PayReview.get(d,"x").getLong("cents"));
+  assertTrue(PayReview.finish(d,"x",null,true));assertNull(d.local("x"));assertNull(PayReview.get(d,"x"));
+ }
+ @Test public void widgetRoutes(){
+  s.home(3);
+  for(boolean income:new boolean[]{true,false,true}){
+   PendingIntent p=QuickWidget.shortcut(s,income);
+   android.content.Intent i=new android.content.Intent(Shadows.shadowOf(p).getSavedIntent());
+   assertEquals(Main.class.getName(),i.getComponent().getClassName());
+   s.onNewIntent(i);s.draw();
+   assertEquals(1,s.addStep);assertEquals(income?"收入":"支出",s.addType);
+   assertNotNull(text(root(),income?"工资":"餐饮"));assertNull(text(root(),income?"餐饮":"工资"));
+  }
+ }
+ @Test public void widgetDraft(){
+  s.addStep=2;s.addAmount="89";s.addNoteText="午饭";s.addCat="餐饮";s.draw();
+  s.onNewIntent(new android.content.Intent(QuickWidget.IN));
+  tap(((AlertDialog)dialog()).getButton(-2));assertEquals("89",s.addAmount);assertEquals("午饭",s.addNoteText);
+  s.onNewIntent(new android.content.Intent(QuickWidget.IN));
+  tap(((AlertDialog)dialog()).getButton(-1));assertEquals("收入",s.addType);assertEquals("0",s.addAmount);assertEquals("",s.addNoteText);
+ }
  @Test public void personalSettings(){
   s.home(3);assertNull(text(root(),"分类管理"));
   assertNotNull(text(root(),"导出账单到手机"));assertNotNull(text(root(),"将账单同步到电脑"));
@@ -226,7 +320,7 @@ public class OrderRegression {
   Stub link=new Stub();link.update=true;
   assertTrue(Sync.push(s.db,link));assertEquals(9,s.db.seq());assertTrue(link.downloadAttempted);
   assertTrue(s.db.prefs.getBoolean("updateRetry",false));assertFalse(s.db.prefs.contains("update"));
-  s.openEdition();assertNotNull(text(root(),"更新待重试"));
+  s.home(3);assertNotNull(text(root(),"更新待重试"));
   link.update=false;assertTrue(Sync.push(s.db,link));assertFalse(s.db.prefs.getBoolean("updateRetry",false));
  }
  @Test public void meshDownload()throws Exception{

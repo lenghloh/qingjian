@@ -1,0 +1,201 @@
+package cn.qingjian.book;
+
+import android.app.*;
+import android.content.*;
+import android.database.*;
+import android.database.sqlite.*;
+import android.os.*;
+import android.provider.Settings;
+import android.widget.*;
+import java.util.*;
+import java.text.SimpleDateFormat;
+import org.json.*;
+
+public final class PayReview extends BroadcastReceiver {
+ static final String REVIEW="scanReview", EDIT="cn.qingjian.book.REVIEW", ALERT="payment_review", WAIT="payment_watch";
+ static final long WINDOW=180000;
+ static boolean enabled(Store db){return db.prefs.getBoolean("active",false)&&db.prefs.getBoolean(REVIEW,false);}
+ static long start(Store db,String ch){return db.prefs.getLong("scanAt."+ch,0);}
+ static boolean armed(Store db,String ch,long now){
+  long t=start(db,ch);return enabled(db)&&t>0&&now>=t&&now-t<WINDOW;
+ }
+ static NotificationManager manager(Store db){return db.ctx.getSystemService(NotificationManager.class);}
+ static Notification.Builder notice(Store db,boolean alert){
+  String id=alert?ALERT:WAIT;
+  manager(db).createNotificationChannel(new NotificationChannel(id,alert?"付款待确认":"扫码识别状态",alert?4:2));
+  return new Notification.Builder(db.ctx,id).setSmallIcon(android.R.drawable.ic_menu_edit)
+    .setVisibility(Notification.VISIBILITY_SECRET).setOnlyAlertOnce(true);
+ }
+ static void arm(Store db,String ch,long t){
+  if(!enabled(db)||armed(db,ch,t)&&t-start(db,ch)<4000)return;
+  db.prefs.edit().putLong("scanAt."+ch,t).apply();
+  try{
+   manager(db).notify(ch,501,notice(db,false).setContentTitle(ch+" · 等待付款结果")
+    .setContentText("3 分钟内留意支付提醒，未确认不会入账").setTimeoutAfter(WINDOW).build());
+  }catch(SecurityException ignored){}
+ }
+ static final Handler handler=new Handler(Looper.getMainLooper());
+ static void success(Store db,String ch,long now){
+  long token=start(db,ch);
+  handler.postDelayed(()->{
+   if(!enabled(db)||token!=start(db,ch))return;
+   try{offer(db,UUID.randomUUID().toString(),ch,now,now,new String[]{"","","待分类"});}
+   catch(Exception ignored){}
+  },4500);
+ }
+ static SQLiteDatabase table(Store db){
+  SQLiteDatabase sql=db.getWritableDatabase();
+  sql.execSQL("CREATE TABLE IF NOT EXISTS pay_review(id TEXT PRIMARY KEY,at INTEGER,source TEXT,cents INTEGER,data TEXT)");
+  return sql;
+ }
+ static JSONObject get(Store db,String id){
+  try(Cursor c=table(db).rawQuery("SELECT data FROM pay_review WHERE id=? AND data IS NOT NULL",new String[]{id})){
+   if(c.moveToFirst())return new JSONObject(c.getString(0));
+  }catch(JSONException ignored){}
+  return null;
+ }
+ static boolean route(Store db,String id,String ch,long posted,long time,String[] f)throws Exception{
+  if(!enabled(db))return false;
+  boolean wallet=ch.equals("微信支付")||ch.equals("支付宝");
+  if(!wallet&&("三星钱包".equals(ch)||!armed(db,"微信支付",posted)&&!armed(db,"支付宝",posted)))return false;
+  if(f!=null&&Math.abs(System.currentTimeMillis()-posted)<WINDOW)offer(db,id,ch,posted,time,f);
+  return true;
+ }
+ static synchronized void offer(Store db,String id,String ch,long posted,long time,String[] f)throws Exception{
+  if(!enabled(db))return;
+  SQLiteDatabase sql=table(db);
+  long cents=Store.cents(f[0]);
+  sql.delete("pay_review","data IS NULL AND at<?",new String[]{""+(posted-600000)});
+  String key=id;
+  try(Cursor c=sql.rawQuery("SELECT id,source,cents,data,at FROM pay_review WHERE at BETWEEN ? AND ? ORDER BY at DESC",
+    new String[]{""+(posted-45000),""+(posted+45000)})){
+   while(c.moveToNext()){
+    boolean same=ch.equals(c.getString(1));
+    long old=c.getLong(2);
+    if(same&&c.getLong(4)>=start(db,ch)&&cents==0&&old>0)return;
+    if(same&&c.getLong(4)>=start(db,ch)&&old==0&&cents>0){
+     if(c.isNull(3))return;
+     key=c.getString(0);break;
+    }
+    if(same&&old==cents&&Math.abs(posted-c.getLong(4))<5000&&c.getLong(4)>=start(db,ch)){
+     if(c.isNull(3)||new JSONObject(c.getString(3)).optString("merchant").equals(f[1].isEmpty()?ch:f[1]))return;
+    }
+    if(old==cents&&(!same||cents==0||id.equals(c.getString(0)))){
+     if(!same&&walletChannel(ch)&&!walletChannel(c.getString(1))&&!c.isNull(3)){key=c.getString(0);break;}
+     if(!same&&walletChannel(ch)&&walletChannel(c.getString(1)))continue;
+     return;
+    }
+   }
+  }
+  if(key.equals(id)&&DatabaseUtils.longForQuery(sql,"SELECT count(*) FROM pay_review WHERE id=?",new String[]{id})!=0)return;
+  Date when=new Date(time);
+  JSONObject data=new JSONObject().put("ref",key).put("channel",ch).put("date",new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(when))
+    .put("time",new SimpleDateFormat("HH:mm:ss",Locale.US).format(when)).put("type","支出")
+    .put("merchant",f[1].isEmpty()?ch:f[1]).put("category",db.recognizedCategory(f[2],false))
+    .put("note","").put("project","").put("amount",f[0]).put("cents",cents);
+  sql.execSQL("INSERT OR REPLACE INTO pay_review VALUES(?,?,?,?,?)",new Object[]{key,posted,ch,cents,data.toString()});
+  manager(db).cancel(ch,501);
+  try{notifyDraft(db,key,data);}catch(SecurityException ignored){}
+ }
+ static boolean walletChannel(String ch){return "微信支付".equals(ch)||"支付宝".equals(ch);}
+ static PendingIntent action(Store db,String id,String op){
+  boolean edit=EDIT.equals(op);
+  Intent i=new Intent(db.ctx,edit?Main.class:PayReview.class).setAction(op).setData(android.net.Uri.parse("qingjian://review/"+id));
+  int flags=PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT;
+  return edit?PendingIntent.getActivity(db.ctx,0,i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP),flags)
+   :PendingIntent.getBroadcast(db.ctx,0,i,flags);
+ }
+ static String summary(JSONObject d){
+  return (d.optLong("cents")>0?"¥"+d.optString("amount"):"待补金额")+" · "+d.optString("merchant")+" · "+d.optString("category");
+ }
+ static void notifyDraft(Store db,String id,JSONObject d){
+  PendingIntent edit=action(db,id,EDIT);
+  Notification.Builder b=notice(db,true).setContentTitle(d.optString("channel")+" · 要记这笔吗？")
+   .setContentText(summary(d)).setContentIntent(edit);
+  if(d.optLong("cents")>0)b.addAction(0,"确认记账",action(db,id,"save"));
+  b.addAction(0,"修改",edit).addAction(0,"忽略",action(db,id,"skip"));
+  manager(db).notify(id,502,b.build());
+ }
+ static synchronized boolean finish(Store db,String id,JSONObject edited,boolean skip){
+  SQLiteDatabase sql=table(db);
+  sql.beginTransaction();
+  try{
+   JSONObject d=get(db,id);
+   if(d==null)return false;
+   if(!skip){
+    if(edited!=null)d=edited;
+    if(d.optLong("cents")<=0)return false;
+    sql.execSQL("INSERT OR IGNORE INTO entries(id,stamp,data,state,day) VALUES(?,?,?,?,?)",
+     new Object[]{id,System.currentTimeMillis(),d.toString(),"本机",d.optString("date")});
+   }
+   sql.execSQL("UPDATE pay_review SET data=NULL WHERE id=?",new Object[]{id});
+   sql.setTransactionSuccessful();
+  }finally{sql.endTransaction();}
+  manager(db).cancel(id,502);
+  if(!skip)db.schedule();
+  return true;
+ }
+ public void onReceive(Context context,Intent intent){
+  if(intent.getData()==null||!("save".equals(intent.getAction())||"skip".equals(intent.getAction())))return;
+  boolean skip="skip".equals(intent.getAction());
+  if(finish(Store.get(context),intent.getData().getLastPathSegment(),null,skip))
+   Toast.makeText(context,skip?"已忽略":"已记账",Toast.LENGTH_SHORT).show();
+ }
+ static void edit(Main a,String id){
+  JSONObject d=get(a.db,id);
+  if(d==null){a.say("这笔已处理");return;}
+  Journal.Item x=new Journal.Item();
+  x.cat=d.optString("category");x.amount=d.optString("amount");x.title=d.optString("merchant");x.time=d.optString("time");x.date=d.optString("date");
+  a.editDraft(x,()->{
+   try{
+    d.put("amount",x.amount).put("cents",x.cents()).put("merchant",x.title).put("category",x.cat)
+     .put("date",x.date).put("time",x.time).put("note",x.memo).put("type",x.kind);
+    a.say(finish(a.db,id,d,false)?"已记账":"这笔已处理");a.draw();
+   }catch(Exception bad){a.say("未能保存，请在待确认中重试");}
+  },"确认记账");
+ }
+ static void list(Main a){
+  List<String> ids=new ArrayList<>(),lines=new ArrayList<>();
+  try(Cursor c=table(a.db).rawQuery("SELECT id,data FROM pay_review WHERE data IS NOT NULL ORDER BY at DESC",null)){
+   while(c.moveToNext())try{
+    JSONObject d=new JSONObject(c.getString(1));
+    lines.add(summary(d)+"\n"+d.optString("date")+" "+d.optString("time")+" · "+d.optString("channel"));ids.add(c.getString(0));
+   }catch(JSONException ignored){}
+  }
+  if(lines.isEmpty()){a.say("暂无待确认付款");return;}
+  new AlertDialog.Builder(a).setTitle("待确认付款").setItems(lines.toArray(new String[0]),(dlg,n)->{
+   String id=ids.get(n);JSONObject d=get(a.db,id);if(d==null)return;
+   AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle(summary(d)).setNeutralButton("忽略",(z,j)->{finish(a.db,id,null,true);a.draw();})
+    .setNegativeButton("修改",(z,j)->edit(a,id));
+   if(d.optLong("cents")>0)b.setPositiveButton("确认记账",(z,j)->{finish(a.db,id,null,false);a.draw();});
+   b.show();
+  }).show();
+ }
+ static void settings(Main a,LinearLayout card){
+  boolean on=a.db.prefs.getBoolean(REVIEW,false);
+  a.addCardDivider(card);
+  a.settingsRow(card,"扫码付款确认 · "+(!on?"未开启":!enabled(a.db)?"已暂停":PayAssist.connected?"已开启":"待授权"),v->{
+   AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle("扫码付款确认")
+    .setMessage("开启后，请允许支付通知识别和青简发送通知，并在系统无障碍设置中启用「青简 · 扫码付款」。\n\n仅匹配微信和支付宝的点击与窗口切换事件。打开扫一扫或付款码后留意 3 分钟，不截图、不读取二维码。\n\n微信、支付宝的付款通知即使没识别到扫码也会先等你确认。未确认不计入账本，不同步。可随时暂停。")
+    .setNegativeButton("返回",null);
+   if(on)b.setNeutralButton("恢复自动记账",(x,i)->{
+    a.db.prefs.edit().remove(REVIEW).remove("scanAt.微信支付").remove("scanAt.支付宝").apply();
+    for(String ch:new String[]{"微信支付","支付宝"})manager(a.db).cancel(ch,501);
+    a.say("已恢复原支付通知模式");a.draw();
+   });
+   b.setPositiveButton(on?"无障碍设置":"开启并去授权",(x,i)->{
+    a.db.prefs.edit().putBoolean(REVIEW,true).apply();
+    try{a.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));}catch(Exception e){a.say("请在系统设置中打开无障碍服务");}
+   }).show();
+  });
+  if(on&&!manager(a.db).areNotificationsEnabled()){
+   a.settingsRow(card,"允许青简发送确认通知",v->{
+    if(Build.VERSION.SDK_INT>=33&&!a.shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")&&!a.db.prefs.getBoolean("reviewAsked",false)){
+     a.db.prefs.edit().putBoolean("reviewAsked",true).apply();a.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},91);
+    }else a.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,a.getPackageName()));
+   });
+  }
+  long n=DatabaseUtils.longForQuery(table(a.db),"SELECT count(*) FROM pay_review WHERE data IS NOT NULL",null);
+  if(on||n>0)a.settingsRow(card,"待确认付款 · "+n+" 笔",v->list(a));
+ }
+}

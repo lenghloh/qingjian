@@ -4,10 +4,15 @@ import android.app.job.*;
 import android.os.*;
 import android.content.*;
 import android.content.pm.*;
+import android.graphics.*;
+import android.graphics.drawable.ColorDrawable;
+import android.provider.MediaStore;
+import android.text.TextUtils;
 import android.widget.*;
 import android.view.*;
 import android.provider.Settings;
-import android.database.Cursor;
+import android.database.*;
+import java.io.File;
 import java.io.InputStream;
 import java.util.*;
 import org.json.*;
@@ -17,6 +22,7 @@ abstract class BookActivity extends Screen{
  abstract void editionSettings();
  abstract void editionRow(LinearLayout card);
  abstract void autoSend();
+ void updateSection(){}
  String deletionWarning(boolean single){return "删除后不可恢复。";}
  protected void onCreate(Bundle b){
   super.onCreate(b);db=Store.get(this);pad=(int)(16*getResources().getDisplayMetrics().density);
@@ -32,6 +38,7 @@ abstract class BookActivity extends Screen{
  String pendingText;
  protected void onStart(){super.onStart();db.visible=true;}
  protected void onStop(){db.hiddenAt=SystemClock.elapsedRealtime();db.visible=false;super.onStop();}
+ protected void onDestroy(){hideOcrLoading();super.onDestroy();}
  protected void onResume(){
   super.onResume();draw();
   if(pendingText!=null){String t=pendingText;pendingText=null;if(!t.trim().isEmpty())parseText(t);}
@@ -41,70 +48,631 @@ abstract class BookActivity extends Screen{
   // 通知自动记账（可选）
   boolean auth=getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(this,Listen.class));
   boolean active=db.prefs.getBoolean("active",false);
+  boolean live=active&&auth&&db.prefs.getBoolean("live",false);
   space(col,6);txt("支付通知",17);
-  txt((!active?"采集已暂停":!auth?"等待通知授权":db.prefs.getBoolean("live",false)?"通知监听已连接":"等待系统连接"),14);
-  button(active&&auth?"暂停自动记账":"开启自动记账",v->{
-   if(active&&auth){db.prefs.edit().putBoolean("active",false).apply();draw();return;}
-   new AlertDialog.Builder(this).setTitle("允许处理支付通知？").setMessage("系统通知使用权可以读取其他应用通知。青简只处理微信支付、支付宝、三星钱包和自选银行，对支付通知只保存提取的交易字段。通知可能误判，请定期核对。可随时在系统设置撤销。").setNegativeButton("取消",null).setPositiveButton("继续",(d,i)->{db.prefs.edit().putBoolean("active",true).apply();if(!auth)startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));else draw();}).show();
+  LinearLayout nCard=layout(false);nCard.setPadding(dp(16),dp(15),dp(16),dp(15));nCard.setBackground(cardBg(20));elevate(nCard,1.5f);
+  LinearLayout nh=layout(true);fill(nh,label("自动识别支付通知",16,INK,true));
+  String nBadge=!active?"已暂停":!auth?"等待授权":live?"已连接":"等待连接";
+  boolean nOn=active&&auth;
+  TextView nTag=label(nBadge,11,nOn?GREEN:MUTED,true);nTag.setPadding(dp(10),dp(4),dp(10),dp(4));
+  nTag.setBackground(box(nOn?MINT:SUBTLE,99));nh.addView(nTag);nCard.addView(nh);
+  space(nCard,7);
+  TextView nDesc=label(nOn?"已监听微信支付、支付宝和三星钱包通知，自动提取交易字段并去重。":"开启后自动识别微信支付、支付宝和三星钱包通知，仅保存提取的交易字段。",12,MUTED,false);
+  nDesc.setLineSpacing(dp(3),1f);nCard.addView(nDesc);
+  space(nCard,12);
+  TextView nBtn=label(db.prefs.getBoolean(PayReview.REVIEW,false)?(nOn?"暂停支付识别":"开启支付通知识别"):(nOn?"暂停自动记账":"开启自动记账"),14,nOn?INK:WHITE,true);
+  nBtn.setGravity(Gravity.CENTER);nBtn.setPadding(0,dp(12),0,dp(12));
+  nBtn.setBackground(nOn?pressFillBg(SUBTLE,0x180d6b5d,13):pressFillBg(GREEN,0x30ffffff,13));
+  nBtn.setOnClickListener(v->{
+   if(nOn){db.prefs.edit().putBoolean("active",false).apply();draw();return;}
+   confirmNotifyAccess(auth);
   });
-  if(active)button("选择银行 App",v->banks());
+  pressable(nBtn);nCard.addView(nBtn,size(-1,-2));
+  PayReview.settings((Main)this,nCard);
+  col.addView(nCard);
+
+  updateSection();
+
   space(col,16);txt("账单管理",17);
   LinearLayout card=layout(false);card.setBackground(cardBg(18));elevate(card,1.5f);
   settingsRow(card,"导出账单到手机",v->chooseExport());
-  View divider=new View(this);divider.setBackgroundColor(SUBTLE);
-  LinearLayout.LayoutParams lp=size(-1,Math.max(1,dp(1)));lp.leftMargin=pad;lp.rightMargin=pad;card.addView(divider,lp);
+  addCardDivider(card);
+  int shots=shotCount();
+  settingsRowBadge(card,"未入账截图",shots>0?shots+" 张待处理":"暂无",shots>0,v->openShots(false));
+  addCardDivider(card);
   editionRow(card);
   col.addView(card);
  }
+ void confirmNotifyAccess(boolean auth){
+  final Dialog[] dlg=new Dialog[1];
+  LinearLayout root=layout(false);
+  root.addView(sheetHeader("明细","允许处理支付通知？","可随时在系统设置撤销权限",v->dlg[0].dismiss()));
+  LinearLayout body=layout(false);body.setPadding(dp(16),dp(2),dp(16),dp(16));
+  LinearLayout info=layout(false);info.setBackground(box(SUBTLE,14));info.setPadding(dp(14),dp(12),dp(14),dp(12));
+  TextView msg=label("系统通知使用权可读取其他应用通知。青简只处理微信支付、支付宝和三星钱包通知，仅保存提取的交易字段。通知可能误判，请定期核对。",13,SUB,false);
+  msg.setLineSpacing(dp(4),1f);info.addView(msg);body.addView(info);
+  space(body,14);
+  LinearLayout btns=layout(true);
+  TextView cancel=label("取消",15,SUB,true);cancel.setGravity(Gravity.CENTER);cancel.setPadding(0,dp(13),0,dp(13));
+  cancel.setBackground(pressFillBg(SUBTLE,0x180d6b5d,14));cancel.setOnClickListener(v->dlg[0].dismiss());pressable(cancel);
+  fill(btns,cancel);space(btns,10);
+  TextView go=label(auth?"开启":"去授权",15,WHITE,true);go.setGravity(Gravity.CENTER);go.setPadding(0,dp(13),0,dp(13));
+  go.setBackground(pressFillBg(GREEN,0x30ffffff,14));
+  go.setOnClickListener(v->{
+   dlg[0].dismiss();
+   db.prefs.edit().putBoolean("active",true).apply();
+   if(!auth)startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+   else draw();
+  });pressable(go);
+  fill(btns,go);body.addView(btns);
+  root.addView(body);
+  dlg[0]=sheetDialog(root,true);
+  dlg[0].show();
+ }
+ void addCardDivider(LinearLayout card){
+  View divider=new View(this);divider.setBackgroundColor(SUBTLE);
+  LinearLayout.LayoutParams lp=size(-1,Math.max(1,dp(1)));lp.leftMargin=pad;lp.rightMargin=pad;card.addView(divider,lp);
+ }
  void settingsRow(LinearLayout card,String text,View.OnClickListener click){
+  settingsRowBadge(card,text,null,false,click);
+ }
+ void settingsRowBadge(LinearLayout card,String text,String badge,boolean highlight,View.OnClickListener click){
   LinearLayout line=layout(true);line.setPadding(pad,dp(14),pad,dp(14));line.setMinimumHeight(dp(54));
   line.setBackground(pressFillBg(0x00000000,0x140d6b5d,14));
-  fill(line,label(text,15,INK,false));line.addView(label("›",20,MUTED,false));
+  fill(line,label(text,15,INK,false));
+  if(badge!=null&&!badge.isEmpty()){
+   TextView tag=num(label(badge,11,highlight?GREEN:MUTED,highlight));
+   if(highlight){tag.setPadding(dp(9),dp(4),dp(9),dp(4));tag.setBackground(box(MINT,99));}
+   line.addView(tag);space(line,8);
+  }
+  line.addView(label("›",20,MUTED,false));
   line.setOnClickListener(click);pressable(line);card.addView(line);
  }
+ String exportFrom,exportTo;
+ interface DatePick{void run(String day);}
+ String monthStart(Calendar c){Calendar t=(Calendar)c.clone();t.set(Calendar.DAY_OF_MONTH,1);return fmt("yyyy-MM-dd",t.getTime());}
+ String monthEnd(Calendar c){Calendar t=(Calendar)c.clone();t.set(Calendar.DAY_OF_MONTH,t.getActualMaximum(Calendar.DAY_OF_MONTH));return fmt("yyyy-MM-dd",t.getTime());}
+ int daySpan(String a,String b){
+  if(a==null||b==null)return 0;
+  Calendar ca=calendarFor(a),cb=calendarFor(b);
+  ca.set(Calendar.HOUR_OF_DAY,12);cb.set(Calendar.HOUR_OF_DAY,12);
+  return Math.max(1,(int)Math.round((cb.getTimeInMillis()-ca.getTimeInMillis())/86400000.0)+1);
+ }
  void chooseExport(){
+  final Dialog[] dlg=new Dialog[1];
+  Calendar now=Calendar.getInstance();
+  final String today=fmt("yyyy-MM-dd",now.getTime());
+  final LedgerExport.Summary allInfo=LedgerExport.summarize(db,null,null);
+  final String[] range=new String[2];
+  final int[] preset={0}; // 0=本月 1=上月 2=近3月 3=今年 4=全部 5=自定义
+  range[0]=monthStart(now);range[1]=today;
+  if(LedgerExport.summarize(db,range[0],range[1]).count==0&&allInfo.count>0){
+   preset[0]=4;range[0]=null;range[1]=null;
+  }
+
+  LinearLayout root=layout(false);
+  root.addView(sheetHeader("明细","导出账单","UTF-8 CSV 表格 · Excel 与 WPS 可直接打开",v->dlg[0].dismiss()));
+
+  LinearLayout body=layout(false);body.setPadding(dp(16),dp(2),dp(16),dp(16));
+
+  // 快捷时间范围
+  body.addView(label("时间范围",12,MUTED,true));space(body,8);
+  String[] names={"本月","上月","近 3 月","今年","全部账单","自定义"};
+  final TextView[] chips=new TextView[6];
+  final Runnable[] refresh={null};
+  for(int r=0;r<2;r++){
+   LinearLayout row=layout(true);
+   for(int c=0;c<3;c++){
+    final int idx=r*3+c;
+    TextView ch=label(names[idx],13,SUB,true);ch.setGravity(Gravity.CENTER);ch.setPadding(0,dp(10),0,dp(10));
+    ch.setOnClickListener(v->{
+     Calendar cur=Calendar.getInstance();
+     preset[0]=idx;
+     if(idx==0){range[0]=monthStart(cur);range[1]=fmt("yyyy-MM-dd",cur.getTime());}
+     else if(idx==1){cur.add(Calendar.MONTH,-1);range[0]=monthStart(cur);range[1]=monthEnd(cur);}
+     else if(idx==2){Calendar s=(Calendar)cur.clone();s.add(Calendar.MONTH,-2);range[0]=monthStart(s);range[1]=fmt("yyyy-MM-dd",cur.getTime());}
+     else if(idx==3){Calendar s=(Calendar)cur.clone();s.set(Calendar.MONTH,0);s.set(Calendar.DAY_OF_MONTH,1);range[0]=fmt("yyyy-MM-dd",s.getTime());range[1]=fmt("yyyy-MM-dd",cur.getTime());}
+     else if(idx==4){range[0]=null;range[1]=null;}
+     else{
+      if(range[0]==null)range[0]=allInfo.minDay!=null?allInfo.minDay:monthStart(cur);
+      if(range[1]==null)range[1]=fmt("yyyy-MM-dd",cur.getTime());
+     }
+     refresh[0].run();
+    });
+    pressable(ch);chips[idx]=ch;
+    row.addView(ch,new LinearLayout.LayoutParams(0,-2,1));
+    if(c<2)space(row,8);
+   }
+   body.addView(row,size(-1,-2));
+   if(r==0)space(body,8);
+  }
+  space(body,12);
+
+  // 起止日期卡片（点击调出青简自绘日历选择器）
+  LinearLayout dateCard=layout(true);dateCard.setBackground(cardBg(18));dateCard.setPadding(dp(10),dp(10),dp(10),dp(10));
+  elevate(dateCard,1f);
+  final TextView startVal=num(label("",15,INK,true)),endVal=num(label("",15,INK,true));
+  for(int side=0;side<2;side++){
+   final boolean isStart=side==0;
+   LinearLayout tile=layout(false);tile.setPadding(dp(12),dp(10),dp(12),dp(10));
+   tile.setBackground(pressFillBg(SUBTLE,0x180d6b5d,13));
+   LinearLayout capRow=layout(true);
+   capRow.addView(new Icons.Glyph(this,"日历",GREEN),size(dp(13),dp(13)));space(capRow,5);
+   capRow.addView(label(isStart?"开始日期":"结束日期",11,MUTED,true));
+   tile.addView(capRow);space(tile,5);
+   TextView val=isStart?startVal:endVal;fit(val);tile.addView(val);
+   tile.setOnClickListener(v->{
+    String cur=isStart?(range[0]!=null?range[0]:(allInfo.minDay!=null?allInfo.minDay:today)):(range[1]!=null?range[1]:today);
+    pickPrettyDate(isStart?"选择开始日期":"选择结束日期",cur,range[0],range[1],isStart,picked->{
+     preset[0]=5;
+     if(isStart){
+      range[0]=picked;
+      if(range[1]==null)range[1]=today;
+      if(range[0].compareTo(range[1])>0){String tmp=range[0];range[0]=range[1];range[1]=tmp;}
+     }else{
+      range[1]=picked;
+      if(range[0]==null)range[0]=allInfo.minDay!=null?allInfo.minDay:picked;
+      if(range[0].compareTo(range[1])>0){String tmp=range[0];range[0]=range[1];range[1]=tmp;}
+     }
+     refresh[0].run();
+    });
+   });
+   pressable(tile);
+   dateCard.addView(tile,new LinearLayout.LayoutParams(0,-2,1));
+   if(side==0){
+    TextView arrow=label("→",15,MUTED,true);arrow.setGravity(Gravity.CENTER);arrow.setPadding(dp(8),0,dp(8),0);
+    dateCard.addView(arrow);
+   }
+  }
+  body.addView(dateCard,size(-1,-2));space(body,12);
+
+  // 实时导出预览卡
+  LinearLayout previewCard=layout(false);previewCard.setBackground(strokeBox(MINT,MINT_DEEP,1f,16));
+  previewCard.setPadding(dp(14),dp(13),dp(14),dp(13));
+  LinearLayout pTop=layout(true);
+  final TextView countTxt=num(label("",15,INK,true));fill(pTop,countTxt);
+  final TextView spanTag=num(label("",11,GREEN,true));spanTag.setPadding(dp(9),dp(3),dp(9),dp(3));spanTag.setBackground(box(WHITE,99));
+  pTop.addView(spanTag);
+  previewCard.addView(pTop);space(previewCard,10);
+
+  final LinearLayout statsRow=layout(true);
+  final TextView spentTxt=num(label("",15,SPENT_TEXT,true)),incomeTxt=num(label("",15,GREEN,true));
+  for(int i=0;i<2;i++){
+   LinearLayout boxItem=layout(false);boxItem.setBackground(box(WHITE,12));boxItem.setPadding(dp(12),dp(9),dp(12),dp(9));
+   boxItem.addView(label(i==0?"净支出":"总收入",11,MUTED,false));space(boxItem,3);
+   TextView tv=i==0?spentTxt:incomeTxt;fit(tv);boxItem.addView(tv);
+   statsRow.addView(boxItem,new LinearLayout.LayoutParams(0,-2,1));
+   if(i==0)space(statsRow,8);
+  }
+  previewCard.addView(statsRow);
+  final TextView emptyHint=label("该时间段内暂无账单记录，可调整起止日期",12,MUTED,false);
+  emptyHint.setVisibility(View.GONE);
+  previewCard.addView(emptyHint);
+  body.addView(previewCard,size(-1,-2));space(body,14);
+
+  // 底部按钮
+  LinearLayout footer=layout(true);
+  TextView cancel=label("取消",15,SUB,true);cancel.setGravity(Gravity.CENTER);cancel.setMinHeight(dp(48));
+  cancel.setBackground(pressFillBg(SUBTLE,0x180d6b5d,14));
+  cancel.setOnClickListener(v->dlg[0].dismiss());pressable(cancel);
+  footer.addView(cancel,new LinearLayout.LayoutParams(0,-2,0.85f));space(footer,10);
+
+  final int[] lastCount={0};
+  final TextView go=label("导出 CSV",15,WHITE,true);go.setGravity(Gravity.CENTER);go.setMinHeight(dp(48));
+  go.setOnClickListener(v->{
+   if(lastCount[0]<=0){say("该时间段内没有可导出的账单");return;}
+   exportFrom=range[0];exportTo=range[1];
+   dlg[0].dismiss();
+   launchExportPicker(exportFrom,exportTo);
+  });
+  pressable(go);
+  footer.addView(go,new LinearLayout.LayoutParams(0,-2,1.55f));
+  body.addView(footer,size(-1,-2));
+  root.addView(body);
+
+  refresh[0]=()->{
+   for(int i=0;i<6;i++){
+    boolean on=preset[0]==i;
+    chips[i].setTextColor(on?WHITE:SUB);
+    chips[i].setBackground(on?pressFillBg(GREEN,0x30ffffff,99):pressCardBg(99));
+   }
+   startVal.setText(range[0]==null?"最早记录":range[0]);
+   endVal.setText(range[1]==null?"至今":range[1]);
+   LedgerExport.Summary s=LedgerExport.summarize(db,range[0],range[1]);
+   lastCount[0]=s.count;
+   countTxt.setText(s.count>0?"将导出 "+s.count+" 笔账单":"暂无可导出账单");
+   spanTag.setText(range[0]==null&&range[1]==null?"全部记录":"共 "+daySpan(range[0],range[1])+" 天");
+   if(s.count>0){
+    statsRow.setVisibility(View.VISIBLE);emptyHint.setVisibility(View.GONE);
+    spentTxt.setText(money(s.spentCents));incomeTxt.setText(money(s.incomeCents));
+    go.setText("导出 CSV（"+s.count+" 笔）");go.setTextColor(WHITE);
+    go.setBackground(pressFillBg(GREEN,0x30ffffff,14));elevate(go,1.5f);
+   }else{
+    statsRow.setVisibility(View.GONE);emptyHint.setVisibility(View.VISIBLE);
+    go.setText("导出 CSV");go.setTextColor(MUTED);
+    go.setBackground(box(SUBTLE,14));elevate(go,0f);
+   }
+  };
+  refresh[0].run();
+
+  dlg[0]=sheetDialog(root,true);
+  dlg[0].show();
+ }
+ void launchExportPicker(String fromDay,String toDay){
+  String tag;
+  if(fromDay==null&&toDay==null)tag="全部-"+fmt("yyyyMMdd",new Date());
+  else if(fromDay!=null&&fromDay.equals(toDay))tag=fromDay.replace("-","");
+  else tag=(fromDay==null?"起":fromDay.replace("-",""))+"至"+(toDay==null?"今":toDay.replace("-",""));
   Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv")
-   .putExtra(Intent.EXTRA_LOCAL_ONLY,true).putExtra(Intent.EXTRA_TITLE,"青简账单-"+fmt("yyyyMMdd-HHmm",new Date())+".csv");
+   .putExtra(Intent.EXTRA_LOCAL_ONLY,true).putExtra(Intent.EXTRA_TITLE,"青简账单-"+tag+".csv");
   try{startActivityForResult(i,6);}catch(ActivityNotFoundException e){say("请先启用系统文件管理器");}
+ }
+ void pickPrettyDate(String title,String initialDay,final String rangeStart,final String rangeEnd,final boolean pickStart,final DatePick onPick){
+  final Dialog[] dlg=new Dialog[1];
+  final Calendar viewMonth=calendarFor(initialDay);
+  viewMonth.set(Calendar.DAY_OF_MONTH,1);
+  final String todayStr=fmt("yyyy-MM-dd",new Date());
+  final boolean[] monthMode={false};
+
+  LinearLayout root=layout(false);
+  root.addView(sheetHeader("日历",title,"点击日期选中，点年月可快速切换",v->dlg[0].dismiss()));
+
+  LinearLayout body=layout(false);body.setPadding(dp(16),dp(2),dp(16),dp(16));
+
+  // 年月切换栏 + 今天快捷按钮
+  LinearLayout nav=layout(true);
+  final TextView prevBtn=label("‹",20,INK,true);prevBtn.setGravity(Gravity.CENTER);
+  prevBtn.setBackground(pressFillBg(SUBTLE,0x180d6b5d,12));pressable(prevBtn);
+  nav.addView(prevBtn,size(dp(38),dp(38)));space(nav,8);
+
+  final TextView ymBtn=num(label("",15,INK,true));ymBtn.setGravity(Gravity.CENTER);
+  ymBtn.setPadding(dp(12),dp(9),dp(12),dp(9));ymBtn.setBackground(pressCardBg(12));elevate(ymBtn,1f);pressable(ymBtn);
+  fill(nav,ymBtn);space(nav,8);
+
+  final TextView nextBtn=label("›",20,INK,true);nextBtn.setGravity(Gravity.CENTER);
+  nextBtn.setBackground(pressFillBg(SUBTLE,0x180d6b5d,12));pressable(nextBtn);
+  nav.addView(nextBtn,size(dp(38),dp(38)));space(nav,8);
+
+  TextView todayBtn=label("今天",12,GREEN,true);todayBtn.setGravity(Gravity.CENTER);
+  todayBtn.setPadding(dp(11),dp(9),dp(11),dp(9));todayBtn.setBackground(pressFillBg(MINT,0x220d6b5d,12));
+  todayBtn.setOnClickListener(v->{dlg[0].dismiss();onPick.run(todayStr);});pressable(todayBtn);
+  nav.addView(todayBtn);
+  body.addView(nav,size(-1,-2));space(body,12);
+
+  final LinearLayout gridWrap=layout(false);gridWrap.setBackground(cardBg(18));gridWrap.setPadding(dp(8),dp(10),dp(8),dp(10));
+  elevate(gridWrap,1f);
+  body.addView(gridWrap,size(-1,-2));
+  root.addView(body);
+
+  final Runnable[] render={null};
+  prevBtn.setOnClickListener(v->{
+   viewMonth.add(monthMode[0]?Calendar.YEAR:Calendar.MONTH,-1);
+   render[0].run();
+  });
+  nextBtn.setOnClickListener(v->{
+   viewMonth.add(monthMode[0]?Calendar.YEAR:Calendar.MONTH,1);
+   render[0].run();
+  });
+  ymBtn.setOnClickListener(v->{monthMode[0]=!monthMode[0];render[0].run();});
+
+  render[0]=()->{
+   gridWrap.removeAllViews();
+   int y=viewMonth.get(Calendar.YEAR),m=viewMonth.get(Calendar.MONTH);
+   ymBtn.setText(monthMode[0]?(y+" 年 ▴"):(y+" 年 "+(m+1)+" 月 ▾"));
+   if(monthMode[0]){
+    // 3×4 月份快选网格
+    Calendar nowC=Calendar.getInstance();
+    int curY=nowC.get(Calendar.YEAR),curM=nowC.get(Calendar.MONTH);
+    for(int r=0;r<4;r++){
+     LinearLayout row=layout(true);
+     for(int c=0;c<3;c++){
+      final int mo=r*3+c;
+      boolean active=(mo==m);
+      boolean isNow=(y==curY&&mo==curM);
+      TextView cell=num(label((mo+1)+" 月",14,active?WHITE:isNow?GREEN:INK,active||isNow));
+      cell.setGravity(Gravity.CENTER);
+      cell.setBackground(active?pressFillBg(GREEN,0x30ffffff,12):isNow?strokeBox(MINT,GREEN,1f,12):pressFillBg(SUBTLE,0x180d6b5d,12));
+      cell.setOnClickListener(v->{viewMonth.set(Calendar.MONTH,mo);monthMode[0]=false;render[0].run();});
+      pressable(cell);
+      LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);
+      lp.setMargins(dp(4),dp(4),dp(4),dp(4));
+      row.addView(cell,lp);
+     }
+     gridWrap.addView(row,size(-1,-2));
+    }
+    return;
+   }
+   // 星期表头
+   LinearLayout wk=layout(true);
+   String[] wds={"日","一","二","三","四","五","六"};
+   for(int i=0;i<7;i++){
+    TextView w=label(wds[i],11,MUTED,true);w.setGravity(Gravity.CENTER);
+    wk.addView(w,new LinearLayout.LayoutParams(0,dp(24),1));
+   }
+   gridWrap.addView(wk,size(-1,-2));space(gridWrap,4);
+
+   int firstDow=viewMonth.get(Calendar.DAY_OF_WEEK)-1;
+   int maxDay=viewMonth.getActualMaximum(Calendar.DAY_OF_MONTH);
+   int totalCells=((firstDow+maxDay+6)/7)*7;
+   for(int i=0;i<totalCells;i+=7){
+    LinearLayout row=layout(true);
+    for(int c=0;c<7;c++){
+     int d=i+c-firstDow+1;
+     if(d<1||d>maxDay){
+      row.addView(new View(this),new LinearLayout.LayoutParams(0,dp(38),1));
+      continue;
+     }
+     final String dayStr=String.format(Locale.US,"%04d-%02d-%02d",y,m+1,d);
+     boolean isSel=dayStr.equals(initialDay);
+     boolean isOther=dayStr.equals(pickStart?rangeEnd:rangeStart);
+     boolean inRange=rangeStart!=null&&rangeEnd!=null&&dayStr.compareTo(rangeStart)>0&&dayStr.compareTo(rangeEnd)<0;
+     boolean isToday=dayStr.equals(todayStr);
+
+     TextView cell=num(label(String.valueOf(d),14,isSel?WHITE:(isOther||isToday)?GREEN:INK,isSel||isOther||isToday));
+     cell.setGravity(Gravity.CENTER);
+     if(isSel)cell.setBackground(pressFillBg(GREEN,0x30ffffff,12));
+     else if(isOther)cell.setBackground(pressFillBg(MINT_DEEP,0x220d6b5d,12));
+     else if(inRange)cell.setBackground(pressFillBg(MINT,0x1a0d6b5d,10));
+     else if(isToday)cell.setBackground(strokeBox(WHITE,GREEN,1.2f,12));
+     else cell.setBackground(pressFillBg(0x00000000,0x160d6b5d,12));
+     cell.setOnClickListener(v->{dlg[0].dismiss();onPick.run(dayStr);});
+     pressable(cell);
+     LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(38),1);
+     lp.setMargins(dp(2),dp(2),dp(2),dp(2));
+     row.addView(cell,lp);
+    }
+    gridWrap.addView(row,size(-1,-2));
+   }
+  };
+  render[0].run();
+
+  dlg[0]=sheetDialog(root,true);
+  dlg[0].show();
  }
  void saveExport(android.net.Uri uri){
   if(uri==null||!"content".equals(uri.getScheme()))return;
+  final String from=exportFrom,to=exportTo;
   new Thread(()->{
    try{
     int count;
     try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
      if(out==null)throw new java.io.IOException();
-     count=LedgerExport.write(db,out);
+     count=LedgerExport.write(db,out,from,to);
     }
-    runOnUiThread(()->say("已导出 "+count+" 笔账单"));
+    String span=(from==null&&to==null)?"":("（"+(from==null?"最早":from)+" 至 "+(to==null?"至今":to)+"）");
+    runOnUiThread(()->say("已导出 "+count+" 笔账单"+span));
    }catch(Exception e){runOnUiThread(()->say("导出未完成，请检查保存位置和可用空间"));}
   }).start();
  }
- void banks(){
-  PackageManager pm=getPackageManager();TreeMap<String,String> choices=new TreeMap<>();
-  for(ResolveInfo info:pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)){
-   String pkg=info.activityInfo.packageName;
-   if(!pkg.equals(getPackageName()))choices.put(info.loadLabel(pm)+"\n"+pkg,pkg);
-  }
-  String[] labels=choices.keySet().toArray(new String[0]);boolean[] selected=new boolean[labels.length];
-  for(int i=0;i<labels.length;i++)selected[i]=db.prefs.contains("bank."+choices.get(labels[i]));
-  new AlertDialog.Builder(this).setTitle("仅勾选自己的银行应用").setMultiChoiceItems(labels,selected,(d,i,on)->selected[i]=on).setNegativeButton("取消",null).setPositiveButton("保存",(d,k)->{
-   SharedPreferences.Editor e=db.prefs.edit();for(int i=0;i<labels.length;i++){String key="bank."+choices.get(labels[i]);if(selected[i])e.putString(key,labels[i].split("\n")[0]);else e.remove(key);}e.apply();say("已保存");
-  }).show();
+ int shotCount(){
+  try{return (int)DatabaseUtils.longForQuery(db.getReadableDatabase(),"SELECT count(*) FROM shots",null);}
+  catch(Exception e){return 0;}
  }
- void recentShots(){
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,state,detail FROM shots ORDER BY stamp DESC LIMIT 12",null)){
-   if(c.getCount()==0)return;
-   space(col,8);txt("未入账的截图",16);
-   while(c.moveToNext()){
-    final String id=c.getString(0);String st=c.getString(1),detail=c.getString(2);
-    boolean has=ReceiptFiles.file(db,id).isFile();
-    TextView r=txt(st+" · "+detail+(has&&!ocrBusy?"\n点此项重新识别":""),15);
-    if(has&&!ocrBusy)r.setOnClickListener(v->startOcrId(id));
-   }
+ void shotsBanner(){
+  int n=shotCount();
+  if(n<=0)return;
+  space(col,12);
+  LinearLayout card=layout(true);card.setPadding(dp(14),dp(12),dp(14),dp(12));
+  card.setBackground(pressCardBg(18));elevate(card,1.5f);
+  FrameLayout ic=new FrameLayout(this);ic.setBackground(box(MINT,12));
+  ic.addView(new Icons.Glyph(this,"识别",GREEN),new FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER));
+  card.addView(ic,size(dp(38),dp(38)));
+  LinearLayout info=layout(false);info.setPadding(dp(12),0,dp(8),0);
+  info.addView(num(label("有 "+n+" 张未入账截图",14,INK,true)));space(info,3);
+  info.addView(label("查看原图、重试识别或清理",12,MUTED,false));
+  fill(card,info);
+  card.addView(label("去查看 ›",13,GREEN,true));
+  card.setOnClickListener(v->openShots(true));pressable(card);
+  col.addView(card);
+ }
+ static Bitmap decodeThumb(File f,int reqPx){
+  try{
+   BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
+   BitmapFactory.decodeFile(f.getPath(),o);
+   if(o.outWidth<=0||o.outHeight<=0)return null;
+   int sample=1;
+   while(Math.max(o.outWidth,o.outHeight)/(sample*2)>=reqPx)sample*=2;
+   o=new BitmapFactory.Options();o.inSampleSize=sample;o.inPreferredConfig=Bitmap.Config.RGB_565;
+   return BitmapFactory.decodeFile(f.getPath(),o);
+  }catch(Throwable e){return null;}
+ }
+ void previewShotImage(File f){
+  if(!f.isFile()){say("原截图缓存已清理");return;}
+  Bitmap bmp=decodeThumb(f,Math.min(1280,getResources().getDisplayMetrics().widthPixels));
+  if(bmp==null){say("无法预览这张图片");return;}
+  final Dialog[] dlg=new Dialog[1];
+  LinearLayout root=layout(false);
+  root.addView(sheetHeader("识别","截图原图","核对付款明细与时间",v->dlg[0].dismiss()));
+  ImageView img=new ImageView(this);img.setAdjustViewBounds(true);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+  img.setMaxHeight(Math.round(getResources().getDisplayMetrics().heightPixels*0.64f));
+  img.setImageBitmap(bmp);
+  final int rad=dp(14);
+  img.setOutlineProvider(new ViewOutlineProvider(){public void getOutline(View v,Outline o){o.setRoundRect(0,0,v.getWidth(),v.getHeight(),rad);}});
+  img.setClipToOutline(true);
+  FrameLayout wrap=new FrameLayout(this);wrap.setPadding(dp(16),dp(2),dp(16),dp(16));wrap.addView(img,size(-1,-2));
+  root.addView(wrap);
+  dlg[0]=sheetDialog(root,true);
+  dlg[0].show();
+ }
+ void confirmClearShots(){
+  int n=shotCount();if(n<=0)return;
+  new AlertDialog.Builder(this).setTitle("清空 "+n+" 张未入账截图？")
+   .setMessage("仅移除青简里的待处理列表和暂存副本，不影响已记入账本的记录，也不会删除手机相册原图。")
+   .setNegativeButton("取消",null)
+   .setPositiveButton("清空",(d,i)->{
+    try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id FROM shots",null)){
+     while(c.moveToNext())ReceiptFiles.finish(db,c.getString(0));
+    }catch(Exception ignored){}
+    draw();say("已清空未入账截图");
+   }).show();
+ }
+ String shotTimeLabel(long stamp){
+  if(stamp<=0)return "";
+  Date d=new Date(stamp);
+  String day=fmt("yyyy-MM-dd",d),today=fmt("yyyy-MM-dd",new Date());
+  return day.equals(today)?"今天 "+fmt("HH:mm",d):fmt("M月d日 HH:mm",d);
+ }
+ void shotsScreen(){
+  ArrayList<String[]> list=new ArrayList<>();
+  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,stamp,state,detail FROM shots ORDER BY stamp DESC LIMIT 30",null)){
+   while(c.moveToNext())list.add(new String[]{c.getString(0),String.valueOf(c.getLong(1)),c.getString(2),c.getString(3)});
   }catch(Exception ignored){}
+  if(list.isEmpty()){
+   space(col,16);
+   LinearLayout emp=layout(false);emp.setBackground(cardBg(22));emp.setPadding(dp(24),dp(34),dp(24),dp(32));
+   emp.setGravity(Gravity.CENTER_HORIZONTAL);elevate(emp,1.5f);
+   FrameLayout badge=new FrameLayout(this);badge.setBackground(box(MINT,18));
+   badge.addView(new Icons.Glyph(this,"识别",GREEN),new FrameLayout.LayoutParams(dp(26),dp(26),Gravity.CENTER));
+   emp.addView(badge,size(dp(56),dp(56)));space(emp,14);
+   TextView t=label("没有未入账的截图",16,INK,true);t.setGravity(Gravity.CENTER);emp.addView(t);space(emp,8);
+   TextView sub=label("识别失败或尚未确认入账的付款截图会暂存在这里，方便随时核对原图、重试识别或清理。",13,MUTED,false);
+   sub.setGravity(Gravity.CENTER);sub.setLineSpacing(dp(4),1f);emp.addView(sub);
+   col.addView(emp);
+   return;
+  }
+  TextView tip=num(label("共 "+list.size()+" 张待处理 · 点缩略图可看原图，入账后自动移除",12,MUTED,false));
+  tip.setPadding(dp(4),dp(4),dp(4),dp(10));col.addView(tip);
+  final int thumbRad=dp(12);
+  for(final String[] row:list){
+   final String id=row[0],st=row[2]==null?"":row[2],detail=row[3]==null?"":row[3];
+   long stamp=0;try{stamp=Long.parseLong(row[1]);}catch(Exception ignored){}
+   final File file=ReceiptFiles.file(db,id);
+   final boolean has=file.isFile();
+   boolean ok="已识别".equals(st),working="识别中".equals(st)||"排队中".equals(st);
+
+   LinearLayout card=layout(true);card.setPadding(dp(12),dp(12),dp(12),dp(12));
+   card.setBackground(cardBg(18));elevate(card,1.5f);card.setGravity(Gravity.TOP);
+
+   // 左侧圆角实景缩略图（点开看大图）
+   FrameLayout thumbWrap=new FrameLayout(this);thumbWrap.setBackground(strokeBox(SUBTLE,LINE,1f,12));
+   if(has){
+    final ImageView iv=new ImageView(this);iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    iv.setOutlineProvider(new ViewOutlineProvider(){public void getOutline(View v,Outline o){o.setRoundRect(0,0,v.getWidth(),v.getHeight(),thumbRad);}});
+    iv.setClipToOutline(true);
+    thumbWrap.addView(iv,new FrameLayout.LayoutParams(-1,-1));
+    final int req=dp(110);
+    new Thread(()->{
+     Bitmap bmp=decodeThumb(file,req);
+     if(bmp!=null)runOnUiThread(()->{if(!isDestroyed())iv.setImageBitmap(bmp);});
+    },"shot-thumb").start();
+    thumbWrap.setOnClickListener(v->previewShotImage(file));pressable(thumbWrap);
+   }else{
+    thumbWrap.addView(new Icons.Glyph(this,"识别",MUTED),new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
+   }
+   card.addView(thumbWrap,size(dp(58),dp(78)));
+
+   // 右侧信息与操作
+   LinearLayout right=layout(false);right.setPadding(dp(12),dp(1),0,0);
+   LinearLayout topLine=layout(true);
+   int badgeBg=ok?MINT:working?SUBTLE:SPENT_BG;
+   int badgeFg=ok?GREEN:working?SUB:SPENT_TEXT;
+   TextView tag=label(st.isEmpty()?"待处理":st,11,badgeFg,true);
+   tag.setPadding(dp(8),dp(3),dp(8),dp(3));tag.setBackground(box(badgeBg,99));
+   topLine.addView(tag);space(topLine,8);
+   TextView tm=num(label(shotTimeLabel(stamp),12,MUTED,false));fit(tm);fill(topLine,tm);
+   right.addView(topLine);space(right,7);
+
+   TextView desc=label(detail.isEmpty()?"等待本机识别":detail,13,ok?INK:SUB,false);
+   desc.setMaxLines(2);desc.setEllipsize(TextUtils.TruncateAt.END);desc.setLineSpacing(dp(3),1f);
+   right.addView(desc);space(right,10);
+
+   LinearLayout actions=layout(true);
+   boolean canRun=has&&!ocrBusy;
+   String runText=working&&ocrBusy?"识别中…":ok?"识别并入账":"重新识别";
+   TextView retry=label(runText,12,canRun?GREEN:MUTED,true);retry.setGravity(Gravity.CENTER);
+   retry.setPadding(dp(13),dp(7),dp(13),dp(7));
+   retry.setBackground(canRun?pressFillBg(MINT,0x220d6b5d,99):box(SUBTLE,99));
+   if(canRun){retry.setOnClickListener(v->startOcrId(id));pressable(retry);}
+   actions.addView(retry);space(actions,8);
+
+   TextView del=label("移除",12,SUB,true);del.setGravity(Gravity.CENTER);
+   del.setPadding(dp(13),dp(7),dp(13),dp(7));del.setBackground(pressFillBg(SUBTLE,0x180d6b5d,99));
+   del.setOnClickListener(v->{ReceiptFiles.finish(db,id);draw();say("已移除");});pressable(del);
+   actions.addView(del);
+
+   right.addView(actions);
+   fill(card,right);
+   col.addView(card);space(col,10);
+  }
  }
- void selectImage(){startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),4);}
+ Dialog ocrDialog;
+ Dialog sheetDialog(LinearLayout content,boolean wide){
+  Dialog d=new Dialog(this);
+  d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+  LinearLayout frame=layout(false);
+  frame.setBackground(strokeBox(BG,LINE,1f,24));
+  frame.addView(content,size(-1,-2));
+  d.setContentView(frame);
+  Window w=d.getWindow();
+  if(w!=null){
+   w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+   w.setDimAmount(0.42f);
+   w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+   int maxW=Math.min(dp(wide?440:380),Math.round(getResources().getDisplayMetrics().widthPixels*0.92f));
+   w.setLayout(maxW,WindowManager.LayoutParams.WRAP_CONTENT);
+  }
+  if(animEnabled()){
+   frame.setAlpha(0f);frame.setTranslationY(dp(14));
+   frame.animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(EASE_OUT).start();
+  }
+  return d;
+ }
+ LinearLayout sheetHeader(String iconName,String titleText,String subtitle,View.OnClickListener onClose){
+  LinearLayout head=layout(true);head.setPadding(dp(18),dp(16),dp(14),dp(10));
+  if(iconName!=null){
+   FrameLayout ic=new FrameLayout(this);ic.setBackground(box(MINT,12));
+   ic.addView(new Icons.Glyph(this,iconName,GREEN),new FrameLayout.LayoutParams(dp(19),dp(19),Gravity.CENTER));
+   head.addView(ic,size(dp(36),dp(36)));space(head,10);
+  }
+  LinearLayout titles=layout(false);
+  TextView t=label(titleText,17,INK,true);fit(t);titles.addView(t);
+  if(subtitle!=null&&!subtitle.isEmpty()){
+   space(titles,2);
+   TextView s=label(subtitle,12,MUTED,false);fit(s);titles.addView(s);
+  }
+  fill(head,titles);
+  if(onClose!=null){
+   TextView close=label("×",20,SUB,true);close.setGravity(Gravity.CENTER);
+   close.setBackground(pressFillBg(SUBTLE,0x180d6b5d,99));
+   close.setContentDescription("关闭");close.setOnClickListener(onClose);pressable(close);
+   head.addView(close,size(dp(32),dp(32)));
+  }
+  return head;
+ }
+ void showOcrLoading(){
+  hideOcrLoading();
+  LinearLayout body=layout(true);body.setPadding(dp(20),dp(20),dp(20),dp(20));body.setBackground(cardBg(22));
+  ProgressBar pb=new ProgressBar(this);
+  pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GREEN));
+  body.addView(pb,size(dp(34),dp(34)));space(body,14);
+  LinearLayout txtCol=layout(false);
+  txtCol.addView(label("正在识别付款截图",15,INK,true));space(txtCol,4);
+  txtCol.addView(label("本机离线处理，不上传图片",12,MUTED,false));
+  fill(body,txtCol);
+  Dialog d=new Dialog(this);d.requestWindowFeature(Window.FEATURE_NO_TITLE);d.setCancelable(false);
+  d.setContentView(body);
+  Window w=d.getWindow();
+  if(w!=null){
+   w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.setDimAmount(0.32f);
+   w.setLayout(Math.min(dp(320),Math.round(getResources().getDisplayMetrics().widthPixels*0.84f)),WindowManager.LayoutParams.WRAP_CONTENT);
+  }
+  ocrDialog=d;
+  try{d.show();}catch(Exception ignored){}
+ }
+ void hideOcrLoading(){
+  if(ocrDialog!=null){try{if(ocrDialog.isShowing())ocrDialog.dismiss();}catch(Exception ignored){}ocrDialog=null;}
+ }
+ void selectImage(){
+  if(Build.VERSION.SDK_INT>=33){
+   try{
+    startActivityForResult(new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*"),4);
+    return;
+   }catch(ActivityNotFoundException ignored){}
+  }
+  try{
+   startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),4);
+  }catch(ActivityNotFoundException e){say("请先启用系统相册或文件管理器");}
+ }
  void receive(android.net.Uri u){
   if(u==null)return;
   startOcr(u);
@@ -116,12 +684,12 @@ abstract class BookActivity extends Screen{
  }
  void startOcrId(final String id){
   if(ocrBusy)return;
-  ocrBusy=true;addStep=1;draw();
+  ocrBusy=true;if(!shotsPage)addStep=1;draw();showOcrLoading();
   new Thread(()->{
    String state,detail;List<Journal.Item> items=null;
    try{
     db.getWritableDatabase().execSQL("UPDATE shots SET state='识别中',detail='正在本机识别…' WHERE id=?",new Object[]{id});
-    runOnUiThread(()->{if(addStep==1)draw();});
+    runOnUiThread(()->{if(addStep==1||shotsPage)draw();});
     String text=Ocr.recognize(BookActivity.this,ReceiptFiles.file(db,id));
     items=Journal.parse(text,true);
     if(items.isEmpty()){state="未识别";detail="没有读到金额，可点此项重试或手动记账";}
@@ -133,74 +701,308 @@ abstract class BookActivity extends Screen{
    }catch(Throwable e){state="未识别";detail="本机识别失败："+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());}
    final String fs=state,fd=detail;final List<Journal.Item> fi=items;
    runOnUiThread(()->{
-    ocrBusy=false;
+    ocrBusy=false;hideOcrLoading();
     try{db.getWritableDatabase().execSQL("UPDATE shots SET state=?,detail=? WHERE id=?",new Object[]{fs,fd,id});}catch(Exception ignored){}
     if(isDestroyed())return;
-    if(addStep!=1){say("截图处理完成，请在记一笔查看");return;}
+    if(addStep!=1&&!shotsPage){say("截图处理完成，请在未入账截图查看");return;}
     if(fi!=null&&!fi.isEmpty()){draw();preview(fi,"截图识别",id);}
     else{draw();say(fd);}
    });
   }).start();
  }
  void pasteText(){
-  EditText input=new EditText(this);input.setHint("示例：\n12月29日 午饭25 奶茶15 打车32.5\n定庄定金100 庄尾款280 假发168 地铁4\n也可以粘贴一整段账单文字或聊天记录");input.setTextSize(15);input.setMinLines(6);input.setMaxLines(12);input.setGravity(Gravity.TOP|Gravity.START);input.setPadding(pad,pad,pad,pad);
-  new AlertDialog.Builder(this).setTitle("粘贴一长串，自动识别分类").setView(input).setNegativeButton("取消",null).setPositiveButton("识别",(d,i)->parseText(input.getText().toString().trim())).show();
+  final Dialog[] dlg=new Dialog[1];
+  LinearLayout root=layout(false);
+  root.addView(sheetHeader("粘贴","粘贴文字记账","自动拆分多笔消费与分类",v->{hideSoft();dlg[0].dismiss();}));
+
+  LinearLayout body=layout(false);body.setPadding(dp(16),dp(2),dp(16),dp(16));
+  final EditText input=new EditText(this);
+  input.setHint("例如：午饭 25，奶茶 15，打车 32.5\n也可直接粘贴微信或支付宝账单文字");
+  input.setTextSize(15);input.setTextColor(INK);input.setHintTextColor(0xff849b94);
+  input.setLineSpacing(dp(4),1f);input.setMinLines(3);input.setMaxLines(8);
+  input.setGravity(Gravity.TOP|Gravity.START);
+  input.setBackground(cardBg(16));input.setPadding(dp(14),dp(13),dp(14),dp(13));
+  elevate(input,1f);
+  body.addView(input,size(-1,-2));space(body,10);
+
+  LinearLayout tools=layout(true);
+  TextView pasteBtn=label("粘贴剪贴板",13,GREEN,true);pasteBtn.setGravity(Gravity.CENTER);
+  pasteBtn.setPadding(dp(13),dp(8),dp(13),dp(8));pasteBtn.setBackground(pressFillBg(MINT,0x220d6b5d,99));
+  pasteBtn.setOnClickListener(v->{
+   ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+   if(cm==null||!cm.hasPrimaryClip()||cm.getPrimaryClip().getItemCount()==0){say("剪贴板里还没有文字");return;}
+   CharSequence cs=cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+   if(cs==null||cs.toString().trim().isEmpty()){say("剪贴板里还没有文字");return;}
+   input.setText(cs.toString());input.setSelection(input.getText().length());
+  });pressable(pasteBtn);
+  tools.addView(pasteBtn);space(tools,8);
+
+  TextView clearBtn=label("清空",13,SUB,true);clearBtn.setGravity(Gravity.CENTER);
+  clearBtn.setPadding(dp(13),dp(8),dp(13),dp(8));clearBtn.setBackground(pressFillBg(SUBTLE,0x180d6b5d,99));
+  clearBtn.setOnClickListener(v->input.setText(""));pressable(clearBtn);
+  tools.addView(clearBtn);
+  body.addView(tools,size(-1,-2));space(body,12);
+
+  LinearLayout footer=layout(true);
+  TextView cancel=label("取消",15,SUB,true);cancel.setGravity(Gravity.CENTER);cancel.setMinHeight(dp(48));
+  cancel.setBackground(pressFillBg(SUBTLE,0x180d6b5d,14));
+  cancel.setOnClickListener(v->{hideSoft();dlg[0].dismiss();});pressable(cancel);
+  footer.addView(cancel,new LinearLayout.LayoutParams(0,-2,0.85f));space(footer,10);
+
+  TextView go=label("开始识别",15,WHITE,true);go.setGravity(Gravity.CENTER);go.setMinHeight(dp(48));
+  go.setBackground(pressFillBg(GREEN,0x30ffffff,14));elevate(go,1.5f);
+  go.setOnClickListener(v->{
+   String text=input.getText().toString().trim();
+   if(text.isEmpty()){say("请先输入或粘贴账单文字");return;}
+   hideSoft();dlg[0].dismiss();parseText(text);
+  });pressable(go);
+  footer.addView(go,new LinearLayout.LayoutParams(0,-2,1.55f));
+  body.addView(footer);
+  root.addView(body);
+
+  dlg[0]=sheetDialog(root,true);
+  dlg[0].show();
  }
  void parseText(String text){
   List<Journal.Item> items=Journal.parse(text==null?"":text.trim(),false);
   if(items.isEmpty()){say("没有识别到金额，可写成“午饭25 打车32”这样的格式");return;}
   preview(items,"文字识别",null);
  }
- String subText(Journal.Item it){
-  String s=it.cat+"\n"+fmt("yyyy年M月d日",calendarFor(it.date).getTime())+" "+clockLabel(it.time);
-  if(!it.memo.isEmpty()&&!it.memo.equals(it.title))s+=" · "+it.memo;
-  return s;
+ String draftTimeText(Journal.Item it){
+  String d=fmt("M月d日",calendarFor(it.date).getTime());
+  String tm=clockLabel(it.time);
+  return "时间待补".equals(tm)?d+" · 时间待补":d+" "+tm;
  }
  interface Done{void run();}
- void editDraft(final Journal.Item it,final Done done){
-  LinearLayout body=layout(false);body.setPadding(dp(20),dp(12),dp(20),dp(4));
-  EditText title=new EditText(this);title.setHint("说明 / 商户");title.setText(it.title);title.setSingleLine();
-  EditText amt=new EditText(this);amt.setHint("金额");amt.setText(it.amount);amt.setSingleLine();amt.setInputType(8194);
-  EditText cat=new EditText(this);cat.setHint("分类：餐饮、交通、妆造、Cosplay…");cat.setText(it.cat);cat.setSingleLine();
-  EditText memo=new EditText(this);memo.setHint("备注");memo.setText(it.memo);memo.setSingleLine();
-  for(EditText e:new EditText[]{title,amt,cat,memo}){e.setTextSize(15);e.setBackground(box(BG,12));e.setPadding(pad,dp(10),pad,dp(10));body.addView(e);space(body,7);}
-  TextView choose=chip("从分类中选择",v->pickCategory(cat.getText().toString(),it.kind.equals("收入")||it.kind.equals("退款"),(name,income)->{
-   cat.setText(name);it.kind=typeFor(name,income,it.kind);
-  }));
-  body.addView(choose);space(body,8);
-  Calendar date=calendarFor(it.date);String[] clock={it.time};
-  body.addView(dateChip(date));space(body,6);body.addView(timeChip(clock));
-  ScrollView sv=new ScrollView(this);sv.addView(body);
-  AlertDialog d=new AlertDialog.Builder(this).setTitle("修改识别结果").setView(sv).setNegativeButton("取消",null).setPositiveButton("确定",null).create();
-  d.show();
-  d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-   String a=amt.getText().toString().trim();if(!a.matches("[0-9]{1,9}(\\.[0-9]{1,2})?")||Double.parseDouble(a)<=0){say("请检查金额");return;}
+ void editDraft(final Journal.Item it,final Done done){editDraft(it,done,"保存修改");}
+ void editDraft(final Journal.Item it,final Done done,String buttonText){
+  final Dialog[] dlg=new Dialog[1];
+  final String[] selCat={it.cat};
+  final String[] selKind={it.kind};
+  LinearLayout root=layout(false);
+  root.addView(sheetHeader("pencil","修改识别结果","调整金额、分类、备注或时间",v->{hideSoft();dlg[0].dismiss();}));
+
+  ScrollView sv=new ScrollView(this);sv.setVerticalScrollBarEnabled(false);
+  LinearLayout body=layout(false);body.setPadding(dp(16),dp(2),dp(16),dp(16));
+
+  // 支出 / 收入切换
+  LinearLayout toggle=layout(true);toggle.setBackground(cardBg(15));toggle.setPadding(dp(4),dp(4),dp(4),dp(4));
+  final TextView outBtn=label("支出",14,WHITE,true),inBtn=label("收入",14,SUB,true);
+  outBtn.setGravity(Gravity.CENTER);outBtn.setPadding(0,dp(9),0,dp(9));
+  inBtn.setGravity(Gravity.CENTER);inBtn.setPadding(0,dp(9),0,dp(9));
+  final Runnable syncToggle=()->{
+   boolean inc="收入".equals(selKind[0])||"退款".equals(selKind[0]);
+   outBtn.setTextColor(inc?SUB:WHITE);outBtn.setBackground(inc?pressFillBg(0x00000000,0x140d6b5d,11):pressFillBg(GREEN,0x30ffffff,11));
+   inBtn.setTextColor(inc?WHITE:SUB);inBtn.setBackground(inc?pressFillBg(GREEN,0x30ffffff,11):pressFillBg(0x00000000,0x140d6b5d,11));
+  };
+  syncToggle.run();
+  final Runnable[] refreshNotes={null};
+  outBtn.setOnClickListener(v->{selKind[0]="支出";syncToggle.run();if(refreshNotes[0]!=null)refreshNotes[0].run();});pressable(outBtn);
+  inBtn.setOnClickListener(v->{selKind[0]="收入";syncToggle.run();if(refreshNotes[0]!=null)refreshNotes[0].run();});pressable(inBtn);
+  fill(toggle,outBtn);space(toggle,4);fill(toggle,inBtn);
+  body.addView(toggle);space(body,12);
+
+  // 金额卡
+  body.addView(label("金额",12,MUTED,true));space(body,5);
+  LinearLayout amtWrap=layout(true);amtWrap.setBackground(cardBg(14));amtWrap.setPadding(dp(14),dp(4),dp(14),dp(4));
+  amtWrap.addView(label("¥",20,GREEN,true));space(amtWrap,6);
+  final EditText amt=new EditText(this);amt.setHint("0.00");amt.setText(it.amount);amt.setSingleLine();amt.setInputType(8194);
+  amt.setTextSize(20);amt.setTextColor(INK);amt.setHintTextColor(0xff93a8a1);amt.setBackgroundColor(Color.TRANSPARENT);
+  amt.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL),Typeface.BOLD);amt.setFontFeatureSettings("tnum");
+  amt.setPadding(0,dp(10),0,dp(10));fill(amtWrap,amt);
+  body.addView(amtWrap);space(body,12);
+
+  // 分类选择卡
+  body.addView(label("分类",12,MUTED,true));space(body,5);
+  LinearLayout catCard=layout(true);catCard.setBackground(pressCardBg(14));catCard.setPadding(dp(12),dp(10),dp(14),dp(10));
+  final Icons.CatIcon catIcon=new Icons.CatIcon(this,selCat[0],catColor(selCat[0]));
+  catCard.addView(catIcon,size(dp(30),dp(30)));space(catCard,10);
+  final TextView catLabel=label(selCat[0],15,INK,true);fill(catCard,catLabel);
+  catCard.addView(label("更换 ›",13,GREEN,true));
+  final FrameLayout draftNoteSlot=new FrameLayout(this);
+  final EditText memo=new EditText(this);
+  refreshNotes[0]=()->fillNoteSlot(draftNoteSlot,memo,selCat[0],isIncomeKind(selKind[0]),false,7);
+  catCard.setOnClickListener(v->pickCategory(selCat[0],"收入".equals(selKind[0])||"退款".equals(selKind[0]),(name,income)->{
+   selCat[0]=name;selKind[0]=typeFor(name,income,selKind[0]);
+   catIcon.setCat(name,catColor(name));catLabel.setText(name);syncToggle.run();
+   refreshNotes[0].run();
+  }));pressable(catCard);
+  body.addView(catCard);space(body,12);
+
+  // 说明与备注
+  body.addView(label("说明 / 商户",12,MUTED,true));space(body,5);
+  final EditText title=new EditText(this);title.setHint("如 瑞幸咖啡、美团外卖");title.setText(it.title);title.setSingleLine();
+  title.setTextSize(15);title.setTextColor(INK);title.setHintTextColor(0xff93a8a1);title.setBackground(cardBg(14));title.setPadding(dp(14),dp(11),dp(14),dp(11));
+  body.addView(title);space(body,10);
+
+  body.addView(label("备注",12,MUTED,true));space(body,5);
+  memo.setHint("可选，如 午饭、定金");memo.setText(it.memo);memo.setSingleLine();
+  memo.setTextSize(15);memo.setTextColor(INK);memo.setHintTextColor(0xff93a8a1);memo.setBackground(cardBg(14));memo.setPadding(dp(14),dp(11),dp(14),dp(11));
+  body.addView(memo);
+  fillNoteSlot(draftNoteSlot,memo,selCat[0],isIncomeKind(selKind[0]),false,7);
+  body.addView(draftNoteSlot,size(-1,-2));
+  space(body,12);
+
+  // 日期与时间
+  body.addView(label("交易时间",12,MUTED,true));space(body,6);
+  final Calendar date=calendarFor(it.date);final String[] clock={it.time};
+  LinearLayout dtRow=layout(true);
+  dtRow.addView(dateChip(date));space(dtRow,8);dtRow.addView(timeChip(clock));
+  body.addView(dtRow);space(body,16);
+
+  LinearLayout footer=layout(true);
+  TextView cancel=label("取消",15,SUB,true);cancel.setGravity(Gravity.CENTER);cancel.setMinHeight(dp(48));
+  cancel.setBackground(pressFillBg(SUBTLE,0x180d6b5d,14));
+  cancel.setOnClickListener(v->{hideSoft();dlg[0].dismiss();});pressable(cancel);
+  footer.addView(cancel,new LinearLayout.LayoutParams(0,-2,0.85f));space(footer,10);
+
+  TextView ok=label(buttonText,15,WHITE,true);ok.setGravity(Gravity.CENTER);ok.setMinHeight(dp(48));
+  ok.setBackground(pressFillBg(GREEN,0x30ffffff,14));elevate(ok,1.5f);
+  ok.setOnClickListener(v->{
+   String a=amt.getText().toString().trim();
+   if(!a.matches("[0-9]{1,9}(\\.[0-9]{1,2})?")||Double.parseDouble(a)<=0){say("请检查金额");return;}
    try{
     it.date=fmt("yyyy-MM-dd",date.getTime());it.time=clock[0];
-    it.amount=a;it.cat=cat.getText().toString().trim().isEmpty()?"待分类":cat.getText().toString().trim();it.title=title.getText().toString().trim().isEmpty()?it.cat:title.getText().toString().trim();it.memo=memo.getText().toString().trim();
-    it.cat=it.cat.split("/",2)[0];if(it.title.length()>80)it.title=it.title.substring(0,80);
-    d.dismiss();done.run();
+    it.amount=a;it.kind=selKind[0];
+    it.cat=selCat[0].split("/",2)[0];
+    it.title=title.getText().toString().trim().isEmpty()?it.cat:title.getText().toString().trim();
+    it.memo=memo.getText().toString().trim();
+    if(it.title.length()>80)it.title=it.title.substring(0,80);
+    hideSoft();dlg[0].dismiss();done.run();
    }catch(Exception ex){say("内容太长");}
-  });
+  });pressable(ok);
+  footer.addView(ok,new LinearLayout.LayoutParams(0,-2,1.55f));
+  body.addView(footer);
+
+  sv.addView(body);
+  root.addView(sv,new LinearLayout.LayoutParams(-1,-2));
+  dlg[0]=sheetDialog(root,true);
+  dlg[0].show();
  }
  void preview(final List<Journal.Item> items,final String source,final String shotId){
-  LinearLayout body=layout(false);body.setPadding(dp(18),dp(8),dp(18),dp(4));
-  body.addView(label("识别到 "+items.size()+" 笔 · 点一行可修改，不勾选的不入账",13,SUB,false));space(body,4);
+  final Dialog[] dlg=new Dialog[1];
+  LinearLayout root=layout(false);
+  String iconName="截图识别".equals(source)?"识别":"粘贴";
+  root.addView(sheetHeader(iconName,"核对识别结果",source+" · 点卡片可修改详情",v->dlg[0].dismiss()));
+
+  // 顶部实时汇总条
+  LinearLayout sumWrap=layout(true);sumWrap.setPadding(dp(16),0,dp(16),dp(10));
+  LinearLayout sumCard=layout(true);sumCard.setBackground(strokeBox(MINT,0xffcbe5db,1f,14));sumCard.setPadding(dp(13),dp(9),dp(13),dp(9));
+  final TextView sumLeft=num(label("",12,GREEN,true));
+  final TextView sumRight=num(label("",13,INK,true));
+  fill(sumCard,sumLeft);sumCard.addView(sumRight);
+  sumWrap.addView(sumCard,size(-1,-2));
+  root.addView(sumWrap);
+
+  // 底部按钮（先声明以便汇总回调更新计数）
+  final TextView saveBtn=label("确认入账",15,WHITE,true);
+  final Runnable updateSummary=()->{
+   int sel=0;long outCents=0,inCents=0;
+   for(Journal.Item it:items){
+    if(!it.selected)continue;
+    sel++;
+    try{
+     long c=it.cents();
+     if("收入".equals(it.kind)||"退款".equals(it.kind))inCents+=c;else outCents+=c;
+    }catch(Exception ignored){}
+   }
+   sumLeft.setText("已选 "+sel+" / "+items.size()+" 笔");
+   StringBuilder sb=new StringBuilder();
+   if(outCents>0)sb.append("支出 ").append(money(outCents));
+   if(inCents>0){if(sb.length()>0)sb.append(" · ");sb.append("收入 ").append(money(inCents));}
+   if(sb.length()==0)sb.append("未勾选账目");
+   sumRight.setText(sb.toString());
+   saveBtn.setText(sel>0?"确认入账（"+sel+" 笔）":"请先勾选账目");
+   saveBtn.setBackground(sel>0?pressFillBg(GREEN,0x30ffffff,14):box(0xff9bb2ab,14));
+  };
+
+  ScrollView sv=new ScrollView(this);sv.setVerticalScrollBarEnabled(false);
+  LinearLayout list=layout(false);list.setPadding(dp(16),dp(2),dp(16),dp(8));
   for(final Journal.Item it:items){
    it.cat=db.recognizedCategory(it.cat,"收入".equals(it.kind)||"退款".equals(it.kind));
-   LinearLayout row=layout(true);row.setPadding(0,dp(7),0,dp(7));
-   CheckBox cb=new CheckBox(this);cb.setChecked(it.selected);cb.setOnCheckedChangeListener((b,on)->it.selected=on);row.addView(cb,size(dp(38),-2));
-   Icons.CatIcon categoryIcon=new Icons.CatIcon(this,it.cat,catColor(it.cat));row.addView(categoryIcon,size(dp(38),dp(38)));
-   LinearLayout mid=layout(false);mid.setPadding(dp(9),0,dp(6),0);
+   final LinearLayout card=layout(true);card.setPadding(dp(11),dp(11),dp(12),dp(11));
+   card.setBackground(pressCardBg(16));elevate(card,1f);
+   card.setAlpha(it.selected?1f:0.52f);
+
+   // 自定义圆角勾选框
+   final TextView check=label(it.selected?"✓":"",13,WHITE,true);check.setGravity(Gravity.CENTER);
+   check.setBackground(it.selected?box(GREEN,8):strokeBox(WHITE,LINE,1.5f,8));
+   FrameLayout checkHit=new FrameLayout(this);checkHit.setPadding(dp(2),dp(6),dp(10),dp(6));
+   checkHit.addView(check,new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
+   checkHit.setOnClickListener(v->{
+    it.selected=!it.selected;
+    check.setText(it.selected?"✓":"");
+    check.setBackground(it.selected?box(GREEN,8):strokeBox(WHITE,LINE,1.5f,8));
+    card.setAlpha(it.selected?1f:0.52f);
+    updateSummary.run();
+   });
+   card.addView(checkHit);
+
+   final Icons.CatIcon categoryIcon=new Icons.CatIcon(this,it.cat,catColor(it.cat));
+   card.addView(categoryIcon,size(dp(38),dp(38)));
+
+   LinearLayout mid=layout(false);mid.setPadding(dp(10),0,dp(8),0);
    final TextView title=label(it.title,15,INK,true);fit(title);
-   final TextView sub=label(subText(it),12,SUB,false);sub.setMaxLines(3);
-   mid.addView(title);space(mid,3);mid.addView(sub);fill(row,mid);
-   final TextView price=label((it.kind.equals("收入")||it.kind.equals("退款")?"+":"")+"¥"+it.amount,15,INK,true);row.addView(price);
-   row.setOnClickListener(v->editDraft(it,()->{categoryIcon.setCat(it.cat,catColor(it.cat));title.setText(it.title);sub.setText(subText(it));price.setText((it.kind.equals("收入")||it.kind.equals("退款")?"+":"")+"¥"+it.amount);}));
-   body.addView(row);
+   mid.addView(title);space(mid,5);
+
+   LinearLayout metaRow=layout(true);
+   final TextView catPill=label(it.cat,11,GREEN,true);
+   catPill.setPadding(dp(7),dp(2),dp(7),dp(2));
+   final Runnable tintCat=()->{
+    int col=catColor(it.cat);
+    catPill.setText(it.cat);
+    catPill.setTextColor(Icons.blend(col,0xff122b27,0.16f));
+    catPill.setBackground(box(Icons.blend(col,0xffffffff,0.85f),7));
+   };
+   tintCat.run();
+   metaRow.addView(catPill);space(metaRow,6);
+   final TextView tm=num(label(draftTimeText(it),11,MUTED,false));fit(tm);metaRow.addView(tm);
+   mid.addView(metaRow);
+   fill(card,mid);
+
+   LinearLayout right=layout(false);right.setGravity(Gravity.END);
+   final boolean[] isInc={"收入".equals(it.kind)||"退款".equals(it.kind)};
+   final TextView price=num(label((isInc[0]?"+":"−")+"¥"+it.amount,15,isInc[0]?GREEN:INK,true));
+   price.setSingleLine();right.addView(price);space(right,4);
+   right.addView(label("修改 ›",11,MUTED,false));
+   card.addView(right);
+
+   card.setOnClickListener(v->editDraft(it,()->{
+    categoryIcon.setCat(it.cat,catColor(it.cat));
+    title.setText(it.title);
+    tintCat.run();
+    tm.setText(draftTimeText(it));
+    boolean inc="收入".equals(it.kind)||"退款".equals(it.kind);
+    price.setText((inc?"+":"−")+"¥"+it.amount);
+    price.setTextColor(inc?GREEN:INK);
+    updateSummary.run();
+   }));pressable(card);
+
+   list.addView(card);space(list,8);
   }
-  ScrollView sv=new ScrollView(this);sv.addView(body);
-  new AlertDialog.Builder(this).setTitle("识别结果 · "+source).setView(sv).setNegativeButton("取消",null).setPositiveButton("入账",(x,y)->saveParsed(items,source,shotId)).show();
+  sv.addView(list);
+  int maxListH=Math.round(getResources().getDisplayMetrics().heightPixels*0.50f);
+  int estListH=Math.min(maxListH,dp(Math.max(92,items.size()*76+16)));
+  root.addView(sv,new LinearLayout.LayoutParams(-1,estListH));
+
+  LinearLayout footer=layout(true);footer.setPadding(dp(16),dp(10),dp(16),dp(16));
+  TextView cancel=label("取消",15,SUB,true);cancel.setGravity(Gravity.CENTER);cancel.setMinHeight(dp(48));
+  cancel.setBackground(pressFillBg(SUBTLE,0x180d6b5d,14));
+  cancel.setOnClickListener(v->dlg[0].dismiss());pressable(cancel);
+  footer.addView(cancel,new LinearLayout.LayoutParams(0,-2,0.85f));space(footer,10);
+
+  saveBtn.setGravity(Gravity.CENTER);saveBtn.setMinHeight(dp(48));elevate(saveBtn,1.5f);
+  saveBtn.setOnClickListener(v->{
+   int sel=0;for(Journal.Item it:items)if(it.selected)sel++;
+   if(sel==0){say("请先勾选要入账的记录");return;}
+   dlg[0].dismiss();saveParsed(items,source,shotId);
+  });pressable(saveBtn);
+  footer.addView(saveBtn,new LinearLayout.LayoutParams(0,-2,1.65f));
+  root.addView(footer);
+
+  updateSummary.run();
+  dlg[0]=sheetDialog(root,true);
+  dlg[0].show();
  }
  void saveParsed(List<Journal.Item> items,String source,String shotId){
   int n=0;
@@ -218,8 +1020,9 @@ abstract class BookActivity extends Screen{
   }catch(Exception e){say("入账失败："+e.getMessage());}
   if(n==0){say("没有勾选账目");return;}
   if(shotId!=null)ReceiptFiles.finish(db,shotId);
-  addStep=0;filter="";query="";flow="all";limit=40;tab=0;draw();
-  say(n==0?"没有勾选账目":"已记入 "+n+" 笔");
+  if(shotsPage&&shotCount()>0){draw();}
+  else{shotsPage=false;addStep=0;filter="";query="";flow="all";limit=40;tab=0;draw();}
+  say("已记入 "+n+" 笔");
   if(n>0)autoSend();
  }
  // ============ 记一笔 / 修改 / 删除 ============

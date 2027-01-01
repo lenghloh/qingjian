@@ -22,7 +22,7 @@ abstract class Screen extends Activity{
  Store db;LinearLayout col;TextView status;int pad;boolean busy;
  static final int CALENDAR=2;
  int tab=0,limit=40,lastScreenKey=-1;
- boolean editionPage;
+ boolean editionPage,shotsPage,shotsFromAdd;
  String filter="",query="",flow="all";
  boolean selecting;final HashSet<String> selected=new HashSet<>();TextView selCount;
  Calendar month=Calendar.getInstance();
@@ -136,19 +136,37 @@ abstract class Screen extends Activity{
   if(fn!=null){v.setOnClickListener(fn);pressable(v);}
   return v;
  }
- void openEdition(){tab=3;editionPage=true;addStep=0;draw();}
- void home(int index){editionPage=false;tab=index;filter="";query="";flow="all";limit=40;addStep=0;selecting=false;selected.clear();draw();}
+ void openEdition(){tab=3;editionPage=true;shotsPage=false;addStep=0;draw();}
+ void openShots(boolean fromAdd){shotsPage=true;shotsFromAdd=fromAdd;editionPage=false;draw();}
+ void closeShots(){shotsPage=false;if(shotsFromAdd){addStep=1;}else{tab=3;addStep=0;}draw();}
+ void home(int index){editionPage=false;shotsPage=false;tab=index;filter="";query="";flow="all";limit=40;addStep=0;selecting=false;selected.clear();draw();}
  void hideSoft(){try{InputMethodManager im=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(im!=null&&getCurrentFocus()!=null)im.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(),0);}catch(Exception ignored){}}
  void draw(){
   getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(WHITE);
   getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-  int screenKey=addStep*10+tab+(editionPage?100:0);
+  int screenKey=addStep*10+tab+(editionPage?100:0)+(shotsPage?200:0);
   boolean switched=lastScreenKey!=-1&&lastScreenKey!=screenKey;
   lastScreenKey=screenKey;
   currentList=null;
   LinearLayout root=layout(false);root.setBackgroundColor(BG);setContentView(root);
   root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
   root.requestApplyInsets();
+  if(shotsPage){
+   LinearLayout head=layout(true);head.setPadding(dp(19),dp(14),pad,dp(10));root.addView(head);
+   head.addView(chip(shotsFromAdd?"‹  记一笔":"‹  我的",v->closeShots()));space(head,12);
+   fill(head,label("未入账截图",22,INK,true));
+   if(m().shotCount()>0)head.addView(pillBtn("清空",v->m().confirmClearShots()));
+   ScrollView sc=new ScrollView(this);sc.setVerticalScrollBarEnabled(false);root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+   col=layout(false);col.setPadding(pad,dp(4),pad,pad);sc.addView(col);
+   m().shotsScreen();
+   if(switched)enterAnim(col);
+   View div=new View(this);div.setBackgroundColor(LINE);root.addView(div,size(-1,Math.max(1,dp(1))));
+   LinearLayout bar=layout(true);bar.setPadding(dp(12),dp(10),dp(12),dp(10));bar.setBackgroundColor(WHITE);elevate(bar,4f);
+   LinearLayout pick=importButton("识别",m().ocrBusy?"正在识别…":"选择新截图识别",v->m().selectImage());
+   pick.setEnabled(!m().ocrBusy);fill(bar,pick);
+   root.addView(bar,size(-1,-2));
+   return;
+  }
   if(addStep>0){
    LinearLayout head=layout(true);head.setPadding(dp(19),dp(14),pad,dp(10));root.addView(head);
    fill(head,label(addStep==1?"记一笔":"记一笔 · "+addCat,22,INK,true));
@@ -250,7 +268,7 @@ abstract class Screen extends Activity{
   addCell.setOnClickListener(v->categoryForm(null,"收入".equals(addType),()->draw()));pressable(addCell);
   grid.addView(addCell);
   col.addView(gridCard);
-  m().recentShots();
+  m().shotsBanner();
  }
  LinearLayout importButton(String icon,String text,View.OnClickListener action){
   LinearLayout row=layout(true);row.setBackground(pressFillBg(MINT,0x220d6b5d,15));row.setGravity(Gravity.CENTER);
@@ -310,7 +328,10 @@ abstract class Screen extends Activity{
    public void onTextChanged(CharSequence s,int a,int b,int c){addNoteText=s.toString();}
    public void afterTextChanged(Editable s){}
   });
-  col.addView(addNote,size(-1,dp(52)));space(col,10);
+  col.addView(addNote,size(-1,dp(52)));
+  View quickNotes=noteSuggestions(addNote,addCat,"收入".equals(addType),false);
+  if(quickNotes!=null){space(col,8);col.addView(quickNotes,size(-1,-2));}
+  space(col,10);
   LinearLayout meta=layout(true);
   String[] time={fmt("HH:mm:ss",addDate.getTime())};
   meta.addView(dateChip(addDate));fill(meta,new View(this));meta.addView(timeChip(time,addDate));
@@ -1203,12 +1224,102 @@ abstract class Screen extends Activity{
    wrap.addView(row);space(wrap,7);
   }
  }
+ static boolean isIncomeKind(String k){return "收入".equals(k)||"收回".equals(k);}
+ ArrayList<String> frequentNotes(String cat,boolean incomeSide,int limit){
+  final HashMap<String,Integer> catScore=new HashMap<>();
+  final String targetCat=cat==null?"":cat.split("/",2)[0].trim();
+  if(targetCat.isEmpty())return new ArrayList<>();
+  final int[] idx={0};
+  java.util.function.BiConsumer<String,String> record=(rawKind,rawNote)->{
+   if(isIncomeKind(rawKind)!=incomeSide)return;
+   if(rawNote==null)return;
+   String n=rawNote.trim();
+   if(n.isEmpty()||n.length()>18||"未标明商户".equals(n)||"手动记账".equals(n))return;
+   if(n.equals(targetCat))return;
+   int recency=Math.max(1,24-idx[0]/14);
+   idx[0]++;
+   catScore.put(n,catScore.getOrDefault(n,0)+50+recency);
+  };
+  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT data FROM entries WHERE "+Store.LOCAL_ROWS+" ORDER BY day DESC,stamp DESC LIMIT 400",null)){
+   while(c.moveToNext()){
+    try{
+     JSONObject o=new JSONObject(c.getString(0));
+     String c0=o.optString("category","").split("/",2)[0].trim();
+     if(targetCat.equals(c0))record.accept(o.optString("type","支出"),o.optString("note"));
+    }catch(Exception ignored){}
+   }
+  }catch(Exception ignored){}
+  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT kind,memo FROM mirror WHERE memo IS NOT NULL AND memo<>'' AND (category=? OR category LIKE ?) ORDER BY day DESC,id DESC LIMIT 600",new String[]{targetCat,targetCat+"/%"})){
+   while(c.moveToNext())record.accept(c.getString(0),c.getString(1));
+  }catch(Exception ignored){}
+  ArrayList<String> res=new ArrayList<>();
+  ArrayList<Map.Entry<String,Integer>> catList=new ArrayList<>(catScore.entrySet());
+  catList.sort((a,b)->Integer.compare(b.getValue(),a.getValue()));
+  for(Map.Entry<String,Integer> e:catList){
+   if(res.size()>=limit)break;
+   res.add(e.getKey());
+  }
+  return res;
+ }
+ View noteSuggestions(final EditText target,String cat,boolean incomeSide,final boolean onWhite){
+  final ArrayList<String> notes=frequentNotes(cat,incomeSide,10);
+  if(notes.isEmpty())return null;
+  HorizontalScrollView hs=new HorizontalScrollView(this);
+  hs.setHorizontalScrollBarEnabled(false);
+  hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+  LinearLayout row=layout(true);
+  row.setPadding(dp(1),dp(1),dp(1),dp(1));
+  final ArrayList<TextView> pills=new ArrayList<>();
+  final Runnable syncActive=()->{
+   String cur=target.getText()==null?"":target.getText().toString().trim();
+   for(int i=0;i<pills.size();i++){
+    boolean on=notes.get(i).equals(cur);
+    TextView tv=pills.get(i);
+    tv.setTextColor(on?GREEN:SUB);
+    tv.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL),on?Typeface.BOLD:Typeface.NORMAL);
+    tv.setBackground(on?pressFillBg(MINT,0x220d6b5d,99):(onWhite?pressFillBg(SUBTLE,0x180d6b5d,99):pressCardBg(99)));
+   }
+  };
+  for(int i=0;i<notes.size();i++){
+   if(i>0)space(row,7);
+   final String txt=notes.get(i);
+   TextView pill=label(txt,12,SUB,false);
+   pill.setSingleLine(true);
+   pill.setPadding(dp(11),dp(6),dp(11),dp(6));
+   pill.setOnClickListener(v->{
+    target.setText(txt);
+    target.setSelection(txt.length());
+    syncActive.run();
+   });
+   pressable(pill);
+   pills.add(pill);
+   row.addView(pill);
+  }
+  target.addTextChangedListener(new TextWatcher(){
+   public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+   public void onTextChanged(CharSequence s,int a,int b,int c){syncActive.run();}
+   public void afterTextChanged(Editable s){}
+  });
+  syncActive.run();
+  hs.addView(row,size(-2,-2));
+  return hs;
+ }
+ void fillNoteSlot(FrameLayout slot,EditText target,String cat,boolean incomeSide,boolean onWhite,int topPadDp){
+  slot.removeAllViews();
+  View bar=noteSuggestions(target,cat,incomeSide,onWhite);
+  if(bar==null){slot.setVisibility(View.GONE);return;}
+  slot.setVisibility(View.VISIBLE);
+  slot.setPadding(0,dp(topPadDp),0,0);
+  slot.addView(bar,new FrameLayout.LayoutParams(-1,-2));
+ }
  void quickNote(Entry e){
   EditText input=new EditText(this);
   String init=e.note==null?"":e.note.trim();
   if(init.isEmpty()&&e.merchant!=null){String mg=e.merchant.trim();if(!mg.isEmpty()&&!mg.equals(e.cat()))init=mg;}
   input.setText(init);input.setHint("备注");input.setSingleLine(true);input.setTextSize(16);input.setTextColor(INK);input.setHintTextColor(0xff93a3a1);input.setBackground(box(BG,12));input.setPadding(pad,dp(12),pad,dp(12));
-  FrameLayout wrap=new FrameLayout(this);wrap.setPadding(dp(20),dp(8),dp(20),dp(2));wrap.addView(input);
+  LinearLayout wrap=layout(false);wrap.setPadding(dp(20),dp(8),dp(20),dp(2));wrap.addView(input,size(-1,-2));
+  View quickNotes=noteSuggestions(input,e.cat(),isIncomeKind(e.kind),true);
+  if(quickNotes!=null){space(wrap,8);wrap.addView(quickNotes,size(-1,-2));}
   AlertDialog d=new AlertDialog.Builder(this).setTitle("修改备注 · "+e.cat()).setView(wrap).setNegativeButton("取消",null).setNeutralButton("清空",null).setPositiveButton("保存",null).create();
   d.show();
   d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
@@ -1230,7 +1341,11 @@ abstract class Screen extends Activity{
   nr.addView(label("备注",14,SUB,true),size(dp(40),-2));
   EditText note=new EditText(this);note.setHint("备注");note.setText(e.note==null?"":e.note);note.setSingleLine(true);note.setTextSize(15);note.setTextColor(INK);note.setHintTextColor(0xff93a3a1);note.setBackground(box(BG,12));note.setPadding(dp(10),dp(11),dp(10),dp(11));
   LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(0,-2,1);nlp.leftMargin=dp(8);nr.addView(note,nlp);
-  body.addView(nr);space(body,8);
+  body.addView(nr);
+  final FrameLayout noteSlot=new FrameLayout(this);
+  fillNoteSlot(noteSlot,note,sel[0],isIncomeKind(selType[0]),true,6);
+  body.addView(noteSlot,size(-1,-2));
+  space(body,8);
   // 金额
   LinearLayout ar=layout(true);ar.setGravity(Gravity.CENTER_VERTICAL);
   ar.addView(label("金额",14,SUB,true),size(dp(40),-2));
@@ -1248,6 +1363,7 @@ abstract class Screen extends Activity{
   catBtn.setOnClickListener(v->pickCategory(sel[0],e.income(),(name,income)->{
    sel[0]=name;selType[0]=typeFor(name,income,selType[0]);
    catIc.setCat(name,catColor(name));catName.setText("  "+name+"  ▾");
+   fillNoteSlot(noteSlot,note,sel[0],isIncomeKind(selType[0]),true,6);
   }));
   body.addView(cr);space(body,8);
   Calendar day=calendarFor(e.date);String[] clock={e.time};
@@ -1333,5 +1449,5 @@ abstract class Screen extends Activity{
    }
   }
  }
- public void onBackPressed(){if(selecting){selecting=false;selected.clear();selCount=null;draw();}else if(addStep>0){addStep=0;draw();}else if(tab==3&&editionPage)home(3);else if(tab!=0||!query.isEmpty()||!filter.isEmpty()||!flow.equals("all"))home(0);else super.onBackPressed();}
+ public void onBackPressed(){if(shotsPage)closeShots();else if(selecting){selecting=false;selected.clear();selCount=null;draw();}else if(addStep>0){addStep=0;draw();}else if(tab==3&&editionPage)home(3);else if(tab!=0||!query.isEmpty()||!filter.isEmpty()||!flow.equals("all"))home(0);else super.onBackPressed();}
 }
