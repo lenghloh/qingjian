@@ -102,21 +102,32 @@ abstract class Screen extends Activity{
  }
  TextView num(TextView t){t.setFontFeatureSettings("tnum");return t;}
  final class HeroDrawable extends Drawable{
-  final float rad;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-  HeroDrawable(int radiusDp){rad=dp(radiusDp);}
+  final float rad;
+  // Keep the translucent outline's alpha off the gradient paint across list redraws.
+  final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG),border=new Paint(Paint.ANTI_ALIAS_FLAG);
+  final RectF area=new RectF(),edge=new RectF();
+  final Path clip=new Path();
+  Shader base,shade,light;
+  HeroDrawable(int radiusDp){
+   rad=dp(radiusDp);fill.setColor(Color.WHITE);
+   border.setStyle(Paint.Style.STROKE);border.setStrokeWidth(dp(1));border.setColor(0x1effffff);
+  }
+  @Override protected void onBoundsChange(Rect b){
+   area.set(b);clip.rewind();
+   if(b.isEmpty())return;
+   edge.set(area);edge.inset(.5f,.5f);
+   clip.addRoundRect(area,rad,rad,Path.Direction.CW);
+   base=new LinearGradient(b.left,b.top,b.right,b.bottom,new int[]{0xff0a463e,0xff0d5b4f,0xff126c5d},new float[]{0f,0.52f,1f},Shader.TileMode.CLAMP);
+   shade=new RadialGradient(b.left+b.width()*.88f,b.top+b.height()*.06f,Math.max(b.width()*.58f,1f),0x30012f29,0x00012f29,Shader.TileMode.CLAMP);
+   light=new RadialGradient(b.left+b.width()*.08f,b.top+b.height()*.98f,Math.max(b.width()*.48f,1f),0x14ffffff,0x00ffffff,Shader.TileMode.CLAMP);
+  }
   public void draw(Canvas c){
-   Rect b=getBounds();if(b.isEmpty())return;
-   RectF rf=new RectF(b);
-   int save=c.save();Path clip=new Path();clip.addRoundRect(rf,rad,rad,Path.Direction.CW);c.clipPath(clip);
-   p.setShader(new LinearGradient(b.left,b.top,b.right,b.bottom,new int[]{0xff0a463e,0xff0d5b4f,0xff126c5d},new float[]{0f,0.52f,1f},Shader.TileMode.CLAMP));
-   c.drawRect(rf,p);
-   p.setShader(new RadialGradient(b.right*0.88f,b.top+b.height()*0.06f,Math.max(b.width()*0.58f,1f),0x30012f29,0x00012f29,Shader.TileMode.CLAMP));
-   c.drawRect(rf,p);
-   p.setShader(new RadialGradient(b.left+b.width()*0.08f,b.bottom*0.98f,Math.max(b.width()*0.48f,1f),0x14ffffff,0x00ffffff,Shader.TileMode.CLAMP));
-   c.drawRect(rf,p);
-   p.setShader(null);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));p.setColor(0x1effffff);
-   c.drawRoundRect(new RectF(b.left+0.5f,b.top+0.5f,b.right-0.5f,b.bottom-0.5f),rad,rad,p);
-   p.setStyle(Paint.Style.FILL);
+   if(area.isEmpty())return;
+   int save=c.save();c.clipPath(clip);
+   fill.setShader(base);c.drawRect(area,fill);
+   fill.setShader(shade);c.drawRect(area,fill);
+   fill.setShader(light);c.drawRect(area,fill);
+   c.drawRoundRect(edge,rad,rad,border);
    c.restoreToCount(save);
   }
   public void setAlpha(int a){}

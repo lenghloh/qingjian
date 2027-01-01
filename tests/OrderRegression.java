@@ -13,6 +13,27 @@ import org.robolectric.shadows.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest=Config.NONE,sdk=35,qualifiers="w390dp-h844dp-xxhdpi")
 public class OrderRegression {
+ @Test public void heroRemainsOpaqueOnRedraw(){
+  Screen.HeroDrawable card=s.new HeroDrawable(24);
+  android.graphics.Canvas canvas=new android.graphics.Canvas(){
+   @Override public void drawRect(android.graphics.RectF bounds,android.graphics.Paint paint){
+    if(strokes>0)assertEquals("Gradient inherited border alpha",255,android.graphics.Color.alpha(paint.getColor()));
+    assertNotNull(paint.getShader());
+    fills++;
+   }
+   @Override public void drawRoundRect(android.graphics.RectF bounds,float rx,float ry,android.graphics.Paint paint){
+    assertEquals(android.graphics.Paint.Style.STROKE,paint.getStyle());
+    assertEquals(30,android.graphics.Color.alpha(paint.getColor()));
+    strokes++;
+   }
+  };
+  for(int i=0;i<12;i++){
+   card.setBounds(0,0,i<6?1000:800,500);
+   card.draw(canvas);
+  }
+  assertEquals(36,fills);assertEquals(12,strokes);
+ }
+ int fills,strokes;
  Main s;
  @After public void cleanUp(){if(s!=null&&s.db!=null)s.db.close();Store.instance=null;}
  @Before public void start(){
