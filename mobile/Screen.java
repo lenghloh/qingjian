@@ -23,7 +23,7 @@ abstract class Screen extends Activity{
  static final int CALENDAR=2;
  static final int TODAY_SPEND=0xffffc18a;
  int tab=0,limit=40,lastScreenKey=-1;
- boolean editionPage,shotsPage,shotsFromAdd;
+ boolean motionPage,editionPage,shotsPage,shotsFromAdd;
  String filter="",query="",flow="all";
  boolean selecting;final HashSet<String> selected=new HashSet<>();TextView selCount;
  Calendar month=Calendar.getInstance();
@@ -174,10 +174,10 @@ abstract class Screen extends Activity{
   if(fn!=null){v.setOnClickListener(fn);pressable(v);}
   return v;
  }
- void openEdition(){tab=3;editionPage=true;shotsPage=false;addStep=0;draw();}
+ void openEdition(){motionPage=false;tab=3;editionPage=true;shotsPage=false;addStep=0;draw();}
  void openShots(boolean fromAdd){shotsPage=true;shotsFromAdd=fromAdd;editionPage=false;draw();}
  void closeShots(){shotsPage=false;if(shotsFromAdd){addStep=1;}else{tab=3;addStep=0;}draw();}
- void home(int index){editionPage=false;shotsPage=false;tab=index;filter="";query="";flow="all";limit=40;addStep=0;selecting=false;selected.clear();draw();}
+ void home(int index){motionPage=false;editionPage=false;shotsPage=false;tab=index;filter="";query="";flow="all";limit=40;addStep=0;selecting=false;selected.clear();draw();}
  void hideSoft(){try{InputMethodManager im=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(im!=null&&getCurrentFocus()!=null)im.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(),0);}catch(Exception ignored){}}
  // Keep the previous page only while the circular transition is visible.
  static final class EntryPage extends LinearLayout{
@@ -203,6 +203,53 @@ abstract class Screen extends Activity{
  float originX,originY;
  int returnPosition,returnOffset,returnScroll;
  ScrollView settingsScroll;
+ static final int MIN_MS=200,STEP_MS=50,MAX_MS=1500;
+ String entryKey(boolean open){return open?"entry.openMs":"entry.closeMs";}
+ int entryMs(boolean open){
+  return Math.max(MIN_MS,Math.min(MAX_MS,db.prefs.getInt(entryKey(open),open?600:500)));
+ }
+ void durationControl(LinearLayout card,boolean open){
+  String title=open?"展开":"收回";
+  LinearLayout row=layout(true);fill(row,label(title,16,INK,true));
+  TextView value=num(chip(entryMs(open)+" 毫秒",null));row.addView(value);card.addView(row);
+  SeekBar slider=new SeekBar(this);
+  slider.setMax((MAX_MS-MIN_MS)/STEP_MS);slider.setProgress((entryMs(open)-MIN_MS)/STEP_MS);
+  android.content.res.ColorStateList tint=android.content.res.ColorStateList.valueOf(GREEN);
+  slider.setThumbTintList(tint);slider.setProgressTintList(tint);
+  slider.setContentDescription(title+"时长，"+value.getText());
+  slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   boolean tracking;
+   void save(){db.prefs.edit().putInt(entryKey(open),MIN_MS+slider.getProgress()*STEP_MS).apply();}
+   public void onStartTrackingTouch(SeekBar b){tracking=true;}
+   public void onStopTrackingTouch(SeekBar b){tracking=false;save();}
+   public void onProgressChanged(SeekBar b,int progress,boolean user){
+    value.setText((MIN_MS+progress*STEP_MS)+" 毫秒");
+    b.setContentDescription(title+"时长，"+value.getText());
+    if(!tracking)save();
+   }
+  });
+  card.addView(slider,size(-1,dp(48)));
+ }
+ void motionSettings(LinearLayout root){
+  LinearLayout card=layout(false);card.setBackground(cardBg(22));card.setPadding(pad,pad,pad,dp(8));
+  LinearLayout row=layout(true);fill(row,label("动画时长",18,INK,true));
+  row.addView(chip("恢复默认",v->{
+   db.prefs.edit().remove(entryKey(true)).remove(entryKey(false)).apply();draw();
+  }));
+  card.addView(row);space(card,16);durationControl(card,true);space(card,6);durationControl(card,false);
+  col.addView(card);space(col,16);
+  txt("记一笔预览",17);
+  txt(animEnabled()?"点下方「记一笔」看展开效果，再点「取消」看收回效果。调整会自动保存，预览不会记账。":"系统动画已关闭，切换页面时会跳过动画。",14);
+  motionAction(root,false);
+ }
+ void motionAction(LinearLayout root,boolean cancel){
+  LinearLayout bar=layout(true);bar.setGravity(Gravity.CENTER);bar.setPadding(pad,dp(10),pad,dp(10));bar.setBackgroundColor(WHITE);
+  TextView action=label(cancel?"取消":"记一笔",16,cancel?GREEN:WHITE,true);
+  action.setGravity(Gravity.CENTER);action.setBackground(pressFillBg(cancel?MINT:GREEN,0x22ffffff,18));
+  PointF press=new PointF(-1,-1);
+  action.setOnClickListener(v->{if(cancel)cancelEntry();else openEntry(v,press);});
+  pressable(action,press);bar.addView(action,size(dp(152),dp(52)));root.addView(bar,size(-1,-2));
+ }
  void openEntry(View button,PointF press){
   if(addStep!=0||closingEntry)return;
   int[] pos=new int[2];page.getLocationOnScreen(pos);
@@ -249,8 +296,8 @@ abstract class Screen extends Activity{
    closingEntry=direction<0;
    ValueAnimator anim=ValueAnimator.ofFloat(initial,direction>0?1f:0f);
    reveal=anim;
-   anim.setDuration(direction>0?360:Math.max(80,Math.round(290*initial)));
-   anim.setInterpolator(direction>0?new PathInterpolator(.2f,0f,.15f,1f):new PathInterpolator(.55f,0f,.8f,1f));
+   anim.setDuration(direction>0?entryMs(true):Math.max(80,Math.round(entryMs(false)*initial)));
+   anim.setInterpolator(direction>0?new PathInterpolator(.32f,0f,.38f,1f):new PathInterpolator(.62f,0f,.68f,1f));
    anim.addUpdateListener(v->{surface.progress=(Float)v.getAnimatedValue();surface.invalidate();});
    anim.addListener(new AnimatorListenerAdapter(){
     @Override public void onAnimationEnd(Animator a){
@@ -275,7 +322,7 @@ abstract class Screen extends Activity{
  void populatePage(LinearLayout root,boolean circular){
   getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(WHITE);
   getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-  int screenKey=addStep*10+tab+(editionPage?100:0)+(shotsPage?200:0);
+  int screenKey=addStep*10+tab+(editionPage?100:0)+(shotsPage?200:0)+(motionPage?400:0);
   boolean switched=!circular&&lastScreenKey!=-1&&lastScreenKey!=screenKey;
   lastScreenKey=screenKey;
   currentList=null;
@@ -301,9 +348,21 @@ abstract class Screen extends Activity{
    LinearLayout head=layout(true);head.setPadding(dp(19),dp(14),pad,dp(10));root.addView(head);
    fill(head,label(addStep==1?"记一笔":"记一笔 · "+addCat,22,INK,true));
    if(addStep==1&&tab==CALENDAR)head.addView(chip(fmt("M月d日 E",addDate.getTime()),null));
-   if(addStep==1){space(head,6);head.addView(chip("管理",v->manageCategories(false)));}
-   ScrollView sc=new ScrollView(this);sc.setVerticalScrollBarEnabled(false);root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+   boolean preview=motionPage&&tab==3;
+   if(preview)head.addView(chip("仅预览",null));
+   else if(addStep==1){space(head,6);head.addView(chip("管理",v->manageCategories(false)));}
+   ScrollView sc=preview?new ScrollView(this){
+    @Override public boolean dispatchTouchEvent(MotionEvent event){return true;}
+   }:new ScrollView(this);
+   sc.setVerticalScrollBarEnabled(false);root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
    col=layout(false);col.setPadding(pad,dp(4),pad,pad);sc.addView(col);
+   if(preview){
+    // Keep the real category layout, with no input path to an actual transaction.
+    sc.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+    sc.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    categoryPicker(sc);
+    motionAction(root,true);return;
+   }
    if(addStep==1)categoryPicker(sc);else amountEntry();
    if(switched)enterAnim(col);
    addActions(root);
@@ -311,9 +370,10 @@ abstract class Screen extends Activity{
   }
   LinearLayout head=layout(true);head.setPadding(dp(19),dp(14),pad,dp(12));root.addView(head);
   String[] names={"明细","统计","日历","我的"};
-  boolean detailPage=tab==3&&editionPage;
+  boolean detailPage=tab==3&&(editionPage||motionPage);
   if(detailPage){head.addView(chip("‹  我的",v->home(3)));space(head,12);}
-  TextView title=label(detailPage?editionTitle():tab==0?"青简":names[tab],23,INK,true);fill(head,title);
+  TextView title=label(detailPage?(motionPage?"设置":editionTitle()):tab==0?"青简":names[tab],23,INK,true);fill(head,title);
+  if(tab==3&&!detailPage)head.addView(chip("设置",v->{motionPage=true;draw();}));
   if(tab==1){
    head.addView(pillBtn(period==DAILY?"今天":period==YEARLY?"今年":"本月",v->{month=Calendar.getInstance();home(1);}));
   }else if(tab<=CALENDAR){
@@ -327,6 +387,9 @@ abstract class Screen extends Activity{
   else{
    ScrollView sc=new ScrollView(this);sc.setVerticalScrollBarEnabled(false);root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
    col=layout(false);col.setPadding(pad,dp(4),pad,pad);sc.addView(col);
+   if(detailPage&&motionPage){
+    settingsScroll=sc;motionSettings(root);if(switched)enterAnim(col);return;
+   }
    if(detailPage){m().editionSettings();if(switched)enterAnim(col);return;}
    settingsScroll=sc;m().settings();if(switched)enterAnim(col);
   }
@@ -1670,5 +1733,5 @@ abstract class Screen extends Activity{
    }
   }
  }
- public void onBackPressed(){if(closingEntry)return;if(shotsPage)closeShots();else if(addStep>0)cancelEntry();else if(selecting){selecting=false;selected.clear();selCount=null;draw();}else if(tab==1&&!filter.isEmpty())home(1);else if(tab==3&&editionPage)home(3);else if(tab!=0||!query.isEmpty()||!filter.isEmpty()||!flow.equals("all"))home(0);else super.onBackPressed();}
+ public void onBackPressed(){if(closingEntry)return;if(shotsPage)closeShots();else if(addStep>0)cancelEntry();else if(selecting){selecting=false;selected.clear();selCount=null;draw();}else if(tab==1&&!filter.isEmpty())home(1);else if(tab==3&&(editionPage||motionPage))home(3);else if(tab!=0||!query.isEmpty()||!filter.isEmpty()||!flow.equals("all"))home(0);else super.onBackPressed();}
 }
