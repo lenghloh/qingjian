@@ -1,5 +1,5 @@
 import {watchFile} from 'node:fs'
-import {receipt} from './receipt.mjs'
+import {receipt} from './desktop/receipt.mjs'
 import {createHash} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync as read,appendFileSync,unlinkSync,createReadStream,writeFileSync as write,statSync,existsSync,mkdirSync} from 'node:fs'

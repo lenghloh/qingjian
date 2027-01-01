@@ -1,6 +1,7 @@
 import {createHash,randomBytes} from 'node:crypto'
 import fs from 'node:fs'
 import {spawnSync} from 'node:child_process'
+process.chdir(import.meta.dirname+'/..')
 const pair=JSON.parse(fs.readFileSync('青简配对.pair.json'))
 const hosts=pair.hosts.filter(h=>/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h))
 if(!hosts.length)throw Error('未找到电脑地址，请先启动电脑同步服务')

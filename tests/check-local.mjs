@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
+process.chdir(import.meta.dirname+'/..')
 const read=name=>readFileSync('mobile/'+name+'.java','utf8')
 const store=read('LocalStore')+read('Store'), screen=read('Screen'), sync=read('Sync')
 const active=store.match(/LOCAL_ROWS="([^"]+)"/)[1]

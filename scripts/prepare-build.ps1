@@ -16,7 +16,7 @@ $Sdk=(Resolve-Path -LiteralPath $Sdk).Path
 $Ort=Get-CheckedArchive $Ort '04A4617A9C797CF49225595E45B5546081CB34C86AC817581141577D3B7DBFE2'
 $Rapid=Get-CheckedArchive $Rapid '971D7D5F223A7A808662229DF1EF69893809D8457D834E6373D3854BC1782CBF'
 if($Zxing){$Zxing=Get-CheckedArchive $Zxing '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82'}
-Set-Location $PSScriptRoot
+Set-Location (Split-Path -Parent $PSScriptRoot)
 function Copy-BuildDependency([string]$inputPath,[string]$outputPath){
  if(!(Test-Path -LiteralPath $inputPath)){throw "未找到 $inputPath"}
  New-Item -ItemType Directory -Force (Split-Path $outputPath) | Out-Null

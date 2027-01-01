@@ -1,4 +1,4 @@
-$root=$PSScriptRoot
+$root=Split-Path -Parent $PSScriptRoot
 $env:GOPATH="$root\.build\gopath"
 $env:GOCACHE="$root\.build\gocache"
 $env:GOPROXY='https://goproxy.cn,https://proxy.golang.org'

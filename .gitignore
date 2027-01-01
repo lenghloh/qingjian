@@ -41,3 +41,6 @@ GitHub/
 *.whl
 *.so
 node_modules/
+releases/
+*.idsig.tmp
+*.organize.tmp

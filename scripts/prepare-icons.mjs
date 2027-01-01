@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 const dir=process.argv[2]
-if(!/^\.build\/vectors-[\da-f-]+$/.test(dir))throw Error('Invalid build output')
+if(!/^\.build\/runs\/[\da-f-]{36}\/vectors$/.test(dir))throw Error('Invalid build output')
 const art=JSON.parse(fs.readFileSync('mobile/artwork.json','utf8'))
 const drawable=path.join(dir,'res/drawable')
 fs.mkdirSync(drawable,{recursive:true})

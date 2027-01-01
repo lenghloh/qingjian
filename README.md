@@ -2,7 +2,7 @@
 
 一款可离线使用的 Android 记账应用。手动记一笔，或用截图、粘贴文字和支付通知录入收支。无需账号，账单保存在手机上。
 
-**[下载青简记账 APK](https://github.com/lenghloh/qingjian/releases/latest/download/Qingjian.apk)**　·　[版本记录与校验值](https://github.com/lenghloh/qingjian/releases)　·　[从源码构建](BUILD.md)
+**[下载青简记账 APK](https://github.com/lenghloh/qingjian/releases/latest/download/Qingjian.apk)**　·　[版本记录与校验值](https://github.com/lenghloh/qingjian/releases)　·　[从源码构建](docs/BUILD.md)
 
 支持 Android 8.1 及以上的 ARM64 手机。首次使用时，在系统文件管理器中打开下载的 Qingjian.apk，按提示安装。记账、截图识别、日历和分类统计都可离线使用。发布的 APK 包含可选电脑同步功能，只有主动配对后才同步账单。
 
@@ -51,11 +51,19 @@
 
 报告问题时请用虚构数据重现，并遮住二维码、交易信息与设备地址。
 
-## 源码结构
+## 目录导航
 
-- [mobile](mobile/) 包含 Android 原生界面、SQLite、本地 OCR 和通知处理。
-- [mobile/offline](mobile/offline/) 包含可选离线构建的应用入口和权限清单。
-- [bridge](bridge/) 包含可选的 Tailscale 桥接代码。
-- [ledger.mjs](ledger.mjs) 和 [sync.mjs](sync.mjs) 负责电脑账本和同步服务。
+| 位置 | 用途 |
+| --- | --- |
+| [mobile/](mobile/) | Android 界面、记账逻辑、通知、小组件和资源 |
+| [desktop/](desktop/) | Windows 同步命令、扫码配对和电脑 OCR |
+| [bridge/](bridge/) | 可选的 Tailscale 桥接代码 |
+| [scripts/](scripts/) | 准备 Android 依赖、生成图标、编译桥接和 OCR |
+| [tests/](tests/) | 账本和 Android 回归测试 |
+| [docs/BUILD.md](docs/BUILD.md) | 构建、验证和运行说明 |
+| [build.ps1](build.ps1) | 构建 Android 安装包 |
+| [ledger.mjs](ledger.mjs)、[sync.mjs](sync.mjs) | 电脑记账和同步服务入口 |
+
+在 Windows 上，启动、停止、重启、检查同步和手机扫码配对的命令都在 [desktop](desktop/)。构建后，当前安装包位于根目录，历史包在 releases/ 下。构建中间文件按次写入 .build/runs/。
 
 图标包含 [Tabler Icons](mobile/res/raw/tabler_license.txt) 的作品。Tailscale 的许可见 [第三方许可文件](bridge/TAILSCALE-LICENSE.txt)。其他外部依赖和版本见构建指南。
