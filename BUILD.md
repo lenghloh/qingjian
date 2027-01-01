@@ -31,7 +31,7 @@
     ./build-mesh.ps1
     ./build.ps1 -WithSync
 
-得到 Qingjian.apk。需要使用 Windows 端旧版截图识别接口时，可另外运行 ./build-ocr.ps1。手机端 OCR 不需要该接口。
+得到带可选电脑同步和 GitHub 更新入口的 Qingjian.apk，公开发布使用此构建。需要使用 Windows 端旧版截图识别接口时，可另外运行 ./build-ocr.ps1。手机端 OCR 不需要该接口。
 
 每次成功构建会递增相应版本的 versionCode。使用 -VersionName 可指定显示版本。首次构建会在 .private 下生成本地签名材料。请离线备份并妥善保管，勿提交至仓库。
 

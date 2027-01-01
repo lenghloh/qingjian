@@ -67,6 +67,12 @@ public class OrderRegression {
   s.home(0);Screen.Report a=s.load();
   assertEquals(40,a.list.size());assertEquals(4300L,(long)a.dailySpend.get(date));
   assertNotNull(text(s.col,"本月总支出"));assertNotNull(text(s.col,"今日支出"));
+  assertEquals(Screen.TODAY_SPEND,text(s.col,"今日支出").getCurrentTextColor());
+  ViewGroup sums=(ViewGroup)((ViewGroup)text(s.col,"今日支出").getParent()).getParent();
+  TextView today=(TextView)((ViewGroup)sums.getChildAt(2)).getChildAt(2);
+  assertEquals(Screen.TODAY_SPEND,today.getCurrentTextColor());
+  assertNotEquals(Screen.LIME,today.getCurrentTextColor());
+  assertNotEquals(Screen.WHITE,today.getCurrentTextColor());
   Screen.Transactions tx=s.new Transactions(a);
   View line=tx.getView(0,null,null);assertNotNull(text(line,"当日支出 ¥43.00"));
   tap((View)text(line,"当日支出 ¥43.00").getParent());assertEquals(1,s.tab);assertEquals(Screen.DAILY,s.period);
@@ -175,6 +181,40 @@ public class OrderRegression {
   tap(((AlertDialog)dialog()).getButton(-2));assertEquals("89",s.addAmount);assertEquals("午饭",s.addNoteText);
   s.onNewIntent(new android.content.Intent(QuickWidget.IN));
   tap(((AlertDialog)dialog()).getButton(-1));assertEquals("收入",s.addType);assertEquals("0",s.addAmount);assertEquals("",s.addNoteText);
+ }
+ @Test public void githubUI(){
+  s.home(3);tap((View)text(root(),"GitHub 更新").getParent());
+  View v=dialog().getWindow().getDecorView();
+  assertNull(find(v,EditText.class,null));
+  assertNotNull(text(v,"每天自动检查并下载"));
+  assertFalse(ReleaseUpdates.auto(s.db));
+ }
+ @Test public void githubJob(){
+  Store db=s.db;android.app.job.JobScheduler js=s.getSystemService(android.app.job.JobScheduler.class);
+  assertNull(js.getPendingJob(78));
+  db.prefs.edit().remove("publicUpdatesV1").putBoolean("ghAuto",true).putString("ghSecret","test").putString("ghStatus","old").apply();
+  ReleaseUpdates.schedule(db);
+  assertFalse(db.prefs.contains("ghSecret"));assertFalse(db.prefs.contains("ghStatus"));
+  assertNotNull(js.getPendingJob(78));assertFalse(db.syncEnabled());
+  db.prefs.edit().putBoolean("ghAuto",false).apply();ReleaseUpdates.schedule(db);assertNull(js.getPendingJob(78));
+  db.prefs.edit().remove("publicUpdatesV1").putString("ghSecret","test").apply();
+  ReleaseUpdates.schedule(db);assertFalse(ReleaseUpdates.auto(db));assertFalse(db.prefs.contains("ghSecret"));
+ }
+ @Test public void githubPolicy()throws Exception{
+  assertTrue(ReleaseUpdates.newer("1.10.0","1.9.1"));assertFalse(ReleaseUpdates.newer("1.3.2","1.3.2"));
+  assertFalse(ReleaseUpdates.newer("1.2.9","1.3.2"));assertFalse(ReleaseUpdates.newer("2.0-beta","1.3.2"));
+  assertTrue(ReleaseUpdates.allowed(new java.net.URL("https://release-assets.githubusercontent.com/test")));
+  assertFalse(ReleaseUpdates.allowed(new java.net.URL("http://release-assets.githubusercontent.com/test")));
+  assertFalse(ReleaseUpdates.allowed(new java.net.URL("https://release-assets.githubusercontent.com.example.com/test")));
+  assertNotEquals(ReleaseUpdates.apk(s.db),Inbox.apk(s.db));
+  JSONObject file=new JSONObject().put("id",123).put("name","Qingjian.apk").put("digest","sha256:"+String.format("%064d",1));
+  JSONObject release=new JSONObject().put("tag_name","v1.4").put("assets",new JSONArray().put(file));
+  assertEquals(123,ReleaseUpdates.asset(release).getLong("id"));
+  for(String k:new String[]{"draft","prerelease"}){
+   release.put(k,true);try{ReleaseUpdates.asset(release);fail();}catch(ReleaseUpdates.Problem ok){}release.put(k,false);
+  }
+  file.put("name","Qingjian-1.4.apk");try{ReleaseUpdates.asset(release);fail();}catch(ReleaseUpdates.Problem ok){}
+  file.put("name","Qingjian.apk").remove("digest");try{ReleaseUpdates.asset(release);fail();}catch(ReleaseUpdates.Problem ok){}
  }
  @Test public void personalSettings(){
   s.home(3);assertNull(text(root(),"分类管理"));

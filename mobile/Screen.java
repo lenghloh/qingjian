@@ -21,6 +21,7 @@ import org.json.*;
 abstract class Screen extends Activity{
  Store db;LinearLayout col;TextView status;int pad;boolean busy;
  static final int CALENDAR=2;
+ static final int TODAY_SPEND=0xffffc18a;
  int tab=0,limit=40,lastScreenKey=-1;
  boolean editionPage,shotsPage,shotsFromAdd;
  String filter="",query="",flow="all";
@@ -109,7 +110,7 @@ abstract class Screen extends Activity{
    int save=c.save();Path clip=new Path();clip.addRoundRect(rf,rad,rad,Path.Direction.CW);c.clipPath(clip);
    p.setShader(new LinearGradient(b.left,b.top,b.right,b.bottom,new int[]{0xff0a463e,0xff0d5b4f,0xff126c5d},new float[]{0f,0.52f,1f},Shader.TileMode.CLAMP));
    c.drawRect(rf,p);
-   p.setShader(new RadialGradient(b.right*0.88f,b.top+b.height()*0.06f,Math.max(b.width()*0.58f,1f),0x26d4fba8,0x00d4fba8,Shader.TileMode.CLAMP));
+   p.setShader(new RadialGradient(b.right*0.88f,b.top+b.height()*0.06f,Math.max(b.width()*0.58f,1f),0x30012f29,0x00012f29,Shader.TileMode.CLAMP));
    c.drawRect(rf,p);
    p.setShader(new RadialGradient(b.left+b.width()*0.08f,b.bottom*0.98f,Math.max(b.width()*0.48f,1f),0x14ffffff,0x00ffffff,Shader.TileMode.CLAMP));
    c.drawRect(rf,p);
@@ -504,7 +505,7 @@ abstract class Screen extends Activity{
    LinearLayout hTop=layout(true);
    boolean current=ym().equals(fmt("yyyy-MM",new Date()));
    fill(hTop,label(current?"本月总支出":fmt("M月总支出",month.getTime()),13,0xffe0f3ec,true));
-   if(current)hTop.addView(label("今日支出",13,0xffe0f3ec,true));
+   if(current)hTop.addView(label("今日支出",13,TODAY_SPEND,true));
    else hTop.addView(label(a.count+" 笔",12,WHITE,true));
    hero.addView(hTop);space(hero,6);
    LinearLayout sums=layout(true);sums.setBaselineAligned(false);
@@ -512,7 +513,7 @@ abstract class Screen extends Activity{
    sums.addView(amt,new LinearLayout.LayoutParams(0,dp(46),1.3f));
    if(current){
     space(sums,8);
-    TextView today=amountLabel(money(a.dailySpend.getOrDefault(fmt("yyyy-MM-dd",new Date()),0L)),23,LIME);
+    TextView today=amountLabel(money(a.dailySpend.getOrDefault(fmt("yyyy-MM-dd",new Date()),0L)),23,TODAY_SPEND);
     today.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
     today.setOnClickListener(v->{month=Calendar.getInstance();period=DAILY;statsIncome=false;home(1);});
     sums.addView(today,new LinearLayout.LayoutParams(0,dp(46),1));

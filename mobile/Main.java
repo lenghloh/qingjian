@@ -34,7 +34,40 @@ public class Main extends BookActivity{
   settingsRow(card,"将账单同步到电脑",v->openEdition());
  }
  @Override void updateSection(){
-  if(db.syncEnabled()){space(col,16);txt("软件更新",17);updateCard();}
+  space(col,16);txt("软件更新",17);
+  if(db.syncEnabled()){updateCard();space(col,10);}
+  githubUpdateCard();
+ }
+ void githubUpdateCard(){
+  int cur=0;String curName="";
+  try{PackageInfo pi=getPackageManager().getPackageInfo(getPackageName(),0);cur=pi.versionCode;curName=pi.versionName==null?"":pi.versionName;}catch(Exception ignored){}
+  boolean active=ReleaseUpdates.auto(db);
+  String readyVer=db.prefs.getString("ghReady","");
+  boolean ready=!readyVer.isEmpty();
+  boolean checking=ReleaseUpdates.running.get();
+  LinearLayout card=layout(false);card.setPadding(dp(16),dp(15),dp(16),dp(15));card.setBackground(cardBg(20));elevate(card,1.5f);
+  LinearLayout h=layout(true);fill(h,label("GitHub 更新",16,INK,true));
+  h.setOnClickListener(v->ReleaseUpdates.panel(this));
+  String badge=checking?"检查中":ready?"新版 "+readyVer+" 已就绪":active?"自动更新":"手动更新";
+  TextView tag=label(badge,11,ready?WHITE:active?GREEN:MUTED,true);tag.setPadding(dp(10),dp(4),dp(10),dp(4));
+  tag.setBackground(box(ready?GREEN:active?MINT:SUBTLE,99));h.addView(tag);card.addView(h);
+  space(card,8);
+  card.addView(num(label("当前版本 "+curName+"（"+cur+"）",13,SUB,false)));
+  space(card,5);
+  String statusMsg=checking?"正在检查或下载更新…":db.prefs.getString("ghStatus","无需登录，直接从 GitHub 下载更新。账单保留在本机。");
+  TextView desc=label(statusMsg,12,MUTED,false);desc.setLineSpacing(dp(3),1f);card.addView(desc);
+  space(card,12);
+  LinearLayout btns=layout(true);
+   TextView check=label(checking?"检查中…":"检查更新",14,checking?MUTED:INK,true);check.setGravity(Gravity.CENTER);check.setPadding(0,dp(12),0,dp(12));
+   check.setBackground(checking?box(SUBTLE,13):pressFillBg(SUBTLE,0x180d6b5d,13));
+   if(!checking){check.setOnClickListener(v->ReleaseUpdates.manual(this));pressable(check);}
+   fill(btns,check);space(btns,8);
+   TextView act=label(ready?"立即安装 "+readyVer:"更新设置",14,ready?WHITE:GREEN,true);act.setGravity(Gravity.CENTER);act.setPadding(0,dp(12),0,dp(12));
+   act.setBackground(ready?pressFillBg(GREEN,0x30ffffff,13):pressFillBg(MINT,0x220d6b5d,13));
+   act.setOnClickListener(v->{if(ready)ReleaseUpdates.install(this);else ReleaseUpdates.panel(this);});pressable(act);
+   fill(btns,act);
+  card.addView(btns);
+  col.addView(card);
  }
  @Override boolean isEditionAction(String s){return s.startsWith("立即同步")||s.startsWith("扫码开启")||s.startsWith("恢复同步");}
  @Override boolean isDangerAction(String s){return s.startsWith("取消配对");}
@@ -43,20 +76,19 @@ public class Main extends BookActivity{
   if(!db.syncEnabled())return super.deletionWarning(single);
   return single?"同步后也会从电脑移除。":"手机和电脑账本会一起删除，不可恢复。";
  }
-
  Sync.Watch watch;
  boolean pendingInstall;
  final SharedPreferences.OnSharedPreferenceChangeListener onChange=(prefs,name)->{
-  if(("update".equals(name)||"pcUpdateCheck".equals(name))&&db!=null&&db.visible&&!isDestroyed())
+  if(("ghReady".equals(name)||"ghStatus".equals(name)||"update".equals(name)||"pcUpdateCheck".equals(name))&&db!=null&&db.visible&&!isDestroyed())
    runOnUiThread(()->{if(!isDestroyed()&&db.visible&&addStep==0&&tab==3&&!editionPage&&!shotsPage)draw();});
  };
- protected void onCreate(Bundle b){super.onCreate(b);db.periodic();}
+ protected void onCreate(Bundle b){super.onCreate(b);db.periodic();ReleaseUpdates.schedule(db);}
  void watch(){
   // 电脑推送更新统一改为每 24 小时自动检查，不再维持前台常驻长轮询。
   if(watch!=null){watch.close();watch=null;}
  }
  protected void onStart(){
-  super.onStart();TodayWidget.changed(this);QuickWidget.changed(this);db.prefs.registerOnSharedPreferenceChangeListener(onChange);watch();
+  super.onStart();TodayWidget.changed(this);QuickWidget.changed(this);db.prefs.registerOnSharedPreferenceChangeListener(onChange);watch();ReleaseUpdates.foreground(this);
   if(db.syncEnabled()&&System.currentTimeMillis()-db.prefs.getLong("pull",0)>120000)db.schedule();
  }
  protected void onStop(){if(watch!=null)watch.close();db.prefs.unregisterOnSharedPreferenceChangeListener(onChange);super.onStop();}
@@ -66,7 +98,9 @@ public class Main extends BookActivity{
    String key=getIntent().getData().getLastPathSegment();getIntent().setAction(Intent.ACTION_MAIN).setData(null);
    if(key!=null&&key.matches("[a-f0-9-]{36}"))PayReview.edit(this,key);return;
   }
-
+  if(getIntent().getBooleanExtra("ghInstall",false)){
+   getIntent().removeExtra("ghInstall");ReleaseUpdates.install(this);return;
+  }
   if(db.syncEnabled()&&getIntent().getBooleanExtra("installUpdate",false)){getIntent().removeExtra("installUpdate");installUpdate();}
   else if(db.syncEnabled()&&pendingInstall&&canInstall()){pendingInstall=false;installUpdate();}
  }
@@ -252,7 +286,7 @@ public class Main extends BookActivity{
   }).start();
  }
  protected void onActivityResult(int a,int b,Intent data){
-  super.onActivityResult(a,b,data);if(b!=RESULT_OK||data==null)return;
+  super.onActivityResult(a,b,data);if(a==ReleaseUpdates.PERMISSION){if(canInstall())ReleaseUpdates.install(this);else say("未允许安装，更新包已保留");return;}if(b!=RESULT_OK||data==null)return;
   if(a==5){exportUpdate(data.getData());return;}
   if(a!=88)return;
   try{
