@@ -26,6 +26,27 @@ abstract class Screen extends Activity{
  String filter="",query="",flow="all";
  boolean selecting;final HashSet<String> selected=new HashSet<>();TextView selCount;
  Calendar month=Calendar.getInstance();
+ static final int DAILY=0,MONTHLY=1,YEARLY=2;
+ int period=MONTHLY;
+ boolean statsIncome;
+ String periodTitle(){return fmt(period==DAILY?"yyyy年M月d日":period==YEARLY?"yyyy年":"yyyy年M月",month.getTime());}
+ void pickPeriod(){
+  if(period==MONTHLY){pickMonth();return;}
+  if(period==DAILY){
+   new DatePickerDialog(this,(v,y,m,d)->{month.set(y,m,d);home(1);},
+     month.get(Calendar.YEAR),month.get(Calendar.MONTH),month.get(Calendar.DATE)).show();return;
+  }
+  NumberPicker years=new NumberPicker(this);
+  years.setMinValue(1900);years.setMaxValue(2199);years.setValue(month.get(Calendar.YEAR));
+  new AlertDialog.Builder(this).setTitle("选择年份").setView(years).setNegativeButton("取消",null)
+   .setPositiveButton("确定",(d,i)->{years.clearFocus();month.set(years.getValue(),0,1);home(1);}).show();
+ }
+ void stepPeriod(int delta){
+  if(period==YEARLY)month.set(Calendar.DAY_OF_YEAR,1);
+  if(period==MONTHLY)month.set(Calendar.DAY_OF_MONTH,1);
+  month.add(period==DAILY?Calendar.DATE:period==MONTHLY?Calendar.MONTH:Calendar.YEAR,delta);
+  home(1);
+ }
  // 记一笔
  int addStep=0;String addCat="",addType="支出",addAmount="0",addNoteText="";Calendar addDate=Calendar.getInstance();EditText addNote;TextView addAmountView;
  static final int INK=0xff122b27,SUB=0xff4b635e,MUTED=0xff566e69,GREEN=0xff0d6b5d,GREEN_DARK=0xff0a594d,MINT=0xffe4f4ee,MINT_DEEP=0xffd0ebe1,LIME=0xffd4fba8,BG=0xfff4f7f5,SUBTLE=0xffedf3f0,LINE=0xffe1ebe6,SPENT=0xffc85d2c,SPENT_TEXT=0xff9a4018,SPENT_BG=0xfffdf1ea,WHITE=Color.WHITE;
@@ -184,7 +205,9 @@ abstract class Screen extends Activity{
   boolean detailPage=tab==3&&editionPage;
   if(detailPage){head.addView(chip("‹  我的",v->home(3)));space(head,12);}
   TextView title=label(detailPage?editionTitle():tab==0?"青简":names[tab],23,INK,true);fill(head,title);
-  if(tab<=CALENDAR){
+  if(tab==1){
+   head.addView(pillBtn(period==DAILY?"今天":period==YEARLY?"今年":"本月",v->{month=Calendar.getInstance();home(1);}));
+  }else if(tab<=CALENDAR){
    TextView monthBtn=num(chip(fmt("yyyy年M月",month.getTime())+" ▾",v->pickMonth()));head.addView(monthBtn);
    space(head,7);
    TextView search=pillBtn(tab==0?"搜索":tab==CALENDAR?"今天":"本月",v->{if(tab==0)search();else{month=Calendar.getInstance();home(tab);}});
@@ -406,7 +429,9 @@ abstract class Screen extends Activity{
  }
  static class Report{
   DayBook calendar;
-  long cost,earn,outSum,inSum;int count,hits,inCount,outCount;
+  long gross,refund,unknownTime;
+  final Map<String,Long> dailySpend=new HashMap<>();
+  long cost,earn;int count,hits,inCount,outCount;
   TreeMap<String,Long> groups=new TreeMap<>();
   long[] days=new long[31];
   ArrayList<Entry> list=new ArrayList<>();
@@ -415,29 +440,46 @@ abstract class Screen extends Activity{
  void accept(Report a,Entry e){
   if(a.calendar!=null&&!a.calendar.add(e.date,e.kind,e.cents))return;
   a.count++;a.cost+=e.net();if(e.kind.equals("收入"))a.earn+=e.cents;
-  if(e.income()){a.inCount++;a.inSum+=e.cents;}else{a.outCount++;a.outSum+=e.cents;}
-  if(e.expense()){
-   a.groups.put(e.cat(),a.groups.getOrDefault(e.cat(),0L)+e.net());
-   a.days[Integer.parseInt(e.date.substring(8))-1]+=e.net();
+  if("收入".equals(e.kind))a.inCount++;else if("支出".equals(e.kind))a.outCount++;
+  if("支出".equals(e.kind)){
+   a.gross+=e.cents;
+   if(tab==0)a.dailySpend.put(e.date,a.dailySpend.getOrDefault(e.date,0L)+e.cents);
+  }else if("退款".equals(e.kind))a.refund+=e.cents;
+  if(tab==1){
+   if(!(statsIncome?"收入":"支出").equals(e.kind))return;
+   a.groups.put(e.cat(),a.groups.getOrDefault(e.cat(),0L)+e.cents);
+   int index=-1;
+   if(period==DAILY){
+    if(e.time!=null&&e.time.indexOf(':')>0){
+     try{index=Integer.parseInt(e.time.substring(0,e.time.indexOf(':')));}catch(NumberFormatException ignored){}
+    }
+    if(index<0||index>=24){a.unknownTime+=e.cents;index=-1;}
+   }else index=Integer.parseInt(period==YEARLY?e.date.substring(5,7):e.date.substring(8))-1;
+   if(index>=0&&index<a.days.length)a.days[index]+=e.cents;
+   if(filter.isEmpty()||!filter.equals(e.cat()))return;
+  }else{
+   if("支出".equals(e.kind))a.groups.put(e.cat(),a.groups.getOrDefault(e.cat(),0L)+e.cents);
+   if(!flow.equals("all")&&!(flow.equals("in")?"收入":"支出").equals(e.kind))return;
+   if(!filter.isEmpty()&&(!e.expense()||!filter.equals(e.cat())))return;
+   if(!query.isEmpty()&&!(e.merchant+" "+e.category+" "+e.channel+" "+e.note+" "+e.project+" "+money(e.cents)+" "+e.date).contains(query))return;
   }
-  if(tab!=0&&tab!=CALENDAR)return;
-  if(!flow.equals("all")&&(flow.equals("in")!=e.income()))return;
-  if(!filter.isEmpty()&&(!e.expense()||!filter.equals(e.cat())))return;
-  if(!query.isEmpty()&&!(e.merchant+" "+e.category+" "+e.channel+" "+e.note+" "+e.project+" "+money(e.cents)+" "+e.date).contains(query))return;
   a.hits++;int pos=Collections.binarySearch(a.list,e,(x,y)->(y.date+y.time).compareTo(x.date+x.time));
   pos=pos<0?-pos-1:pos;
   if(pos<limit){a.list.add(pos,e);if(a.list.size()>limit)a.list.remove(limit);}
  }
  Report load(){
-  Report a=new Report();String key=ym();
+  Report a=new Report();
+  String key=tab!=1||period==MONTHLY?ym():fmt(period==YEARLY?"yyyy":"yyyy-MM-dd",month.getTime());
+  String[] range=key.length()==4?new String[]{key+"-01-01",key+"-12-31"}:
+    key.length()==7?new String[]{key+"-01",key+"-31"}:new String[]{key,key};
   if(tab==CALENDAR)a.calendar=new DayBook(month);
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT * FROM mirror WHERE day>=? AND day<=? ORDER BY day DESC,clock DESC,id DESC",new String[]{key+"-01",key+"-31"})){
+  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT * FROM mirror WHERE day>=? AND day<=? ORDER BY day DESC,clock DESC,id DESC",range)){
    while(c.moveToNext()){
     Entry e=new Entry();e.pc=c.getLong(0);e.id="#"+e.pc;e.date=c.getString(1);e.time=c.getString(2);e.merchant=c.getString(3);e.category=c.getString(4);e.kind=c.getString(5);e.cents=c.getLong(6);e.channel=c.getString(7);e.project=c.getString(8);e.note=c.getString(9);
     accept(a,e);
    }
   }
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,data FROM entries WHERE "+Store.LOCAL_ROWS+" AND day>=? AND day<=?",new String[]{key+"-01",key+"-31"})){
+  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,data FROM entries WHERE "+Store.LOCAL_ROWS+" AND day>=? AND day<=?",range)){
    while(c.moveToNext())try{
     JSONObject v=new JSONObject(c.getString(1));String date=v.optString("date","");if(!date.startsWith(key))continue;
     long cents=v.has("cents")?v.optLong("cents"):Store.cents(v.optString("amount"));
@@ -460,11 +502,23 @@ abstract class Screen extends Activity{
    LinearLayout hero=layout(false);hero.setPadding(dp(20),dp(19),dp(20),dp(18));
    hero.setBackground(new HeroDrawable(24));elevate(hero,4f);
    LinearLayout hTop=layout(true);
-   fill(hTop,label("本月净支出",13,0xffe0f3ec,true));
-   TextView badge=num(label(a.count+" 笔",11,0xffe0f3ec,true));badge.setPadding(dp(9),dp(4),dp(9),dp(4));badge.setBackground(box(0x20ffffff,99));
-   hTop.addView(badge);hero.addView(hTop);
-   TextView amt=num(label(money(a.cost),36,WHITE,true));amt.setAutoSizeTextTypeUniformWithConfiguration(16,36,1,2);amt.setSingleLine();amt.setLetterSpacing(-0.02f);
-   hero.addView(amt,size(-1,dp(54)));
+   boolean current=ym().equals(fmt("yyyy-MM",new Date()));
+   fill(hTop,label(current?"本月总支出":fmt("M月总支出",month.getTime()),13,0xffe0f3ec,true));
+   if(current)hTop.addView(label("今日支出",13,0xffe0f3ec,true));
+   else hTop.addView(label(a.count+" 笔",12,WHITE,true));
+   hero.addView(hTop);space(hero,6);
+   LinearLayout sums=layout(true);sums.setBaselineAligned(false);
+   TextView amt=amountLabel(money(a.gross),32,WHITE);
+   sums.addView(amt,new LinearLayout.LayoutParams(0,dp(46),1.3f));
+   if(current){
+    space(sums,8);
+    TextView today=amountLabel(money(a.dailySpend.getOrDefault(fmt("yyyy-MM-dd",new Date()),0L)),23,LIME);
+    today.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+    today.setOnClickListener(v->{month=Calendar.getInstance();period=DAILY;statsIncome=false;home(1);});
+    sums.addView(today,new LinearLayout.LayoutParams(0,dp(46),1));
+   }
+   hero.addView(sums);
+   if(a.refund>0)hero.addView(num(label("退款 "+money(a.refund)+"    净支出 "+money(a.cost),12,0xffe0f3ec,false)));
    space(hero,10);LinearLayout strip=layout(true);
    for(int i=0;i<2;i++){
     if(i==1)space(strip,10);
@@ -478,9 +532,9 @@ abstract class Screen extends Activity{
     LinearLayout quick=layout(true);quick.setPadding(dp(14),dp(12),dp(14),dp(12));quick.setBackground(pressCardBg(20));elevate(quick,1.5f);
     quick.addView(new Plot(a,true),size(dp(52),dp(52)));
     LinearLayout note=layout(false);note.setPadding(dp(13),0,dp(8),0);
-    String k=a.keys.get(0);TextView l=num(label(k+"  "+money(a.groups.get(k)),15,INK,true));fit(l);note.addView(l);space(note,4);note.addView(label("本月分类净支出最高",12,MUTED,false));fill(quick,note);
+    String k=a.keys.get(0);TextView l=num(label(k+"  "+money(a.groups.get(k)),15,INK,true));fit(l);note.addView(l);space(note,4);note.addView(label("本月支出最多的分类",12,MUTED,false));fill(quick,note);
     TextView more=label("统计 ›",13,GREEN,true);quick.addView(more);
-    quick.setOnClickListener(v->home(1));pressable(quick);col.addView(quick);
+    quick.setOnClickListener(v->{period=MONTHLY;statsIncome=false;home(1);});pressable(quick);col.addView(quick);
    }
    space(col,14);flowTabs(a);
    LinearLayout bar=layout(true);String scope=flow.equals("all")?"":(flow.equals("in")?" · 收入":" · 支出");TextView desc=txtHeader(filter.isEmpty()&&query.isEmpty()?"交易明细"+scope:filter+" "+query);fit(desc);fill(bar,desc);
@@ -861,7 +915,7 @@ abstract class Screen extends Activity{
  void flowTabs(Report a){
   LinearLayout seg=layout(true);seg.setBackground(cardBg(16));seg.setPadding(dp(4),dp(4),dp(4),dp(4));elevate(seg,1f);
   String[] keys={"all","out","in"};String[] names={"全部","支出","收入"};
-  String[] amounts={"净 "+money(a.cost),money(a.outSum),money(a.inSum)};
+  String[] amounts={"净支出 "+money(a.cost),money(a.gross),money(a.earn)};
   int[] counts={a.count,a.outCount,a.inCount};
   for(int i=0;i<3;i++){
    boolean on=flow.equals(keys[i]);
@@ -870,7 +924,7 @@ abstract class Screen extends Activity{
    t.setBackground(on?pressFillBg(GREEN,0x30ffffff,12):pressFillBg(0x00000000,0x160d6b5d,12));
    TextView nameV=num(label(names[i]+" "+counts[i],13,on?WHITE:SUB,true));nameV.setGravity(Gravity.CENTER);t.addView(nameV);
    space(t,2);
-   TextView amtV=num(label(amounts[i],11,on?0xcce9f2ee:MUTED,false));amtV.setGravity(Gravity.CENTER);amtV.setSingleLine();t.addView(amtV);
+   TextView amtV=amountLabel(amounts[i],11,on?0xcce9f2ee:MUTED);amtV.setGravity(Gravity.CENTER);t.addView(amtV,size(-1,dp(17)));
    final String key=keys[i];
    t.setOnClickListener(v->{if(!flow.equals(key)){flow=key;limit=40;draw();}});pressable(t);
    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);if(i>0)lp.leftMargin=dp(3);
@@ -896,7 +950,7 @@ abstract class Screen extends Activity{
   return sel;
  }
  boolean matchSel(Entry e){
-  if(!flow.equals("all")&&(flow.equals("in")!=e.income()))return false;
+  if(!flow.equals("all")&&!(flow.equals("in")?"收入":"支出").equals(e.kind))return false;
   if(!filter.isEmpty()&&(!e.expense()||!filter.equals(e.cat())))return false;
   if(!query.isEmpty()&&!(e.merchant+" "+e.category+" "+e.channel+" "+e.note+" "+e.project+" "+money(e.cents)+" "+e.date).contains(query))return false;
   return true;
@@ -1010,45 +1064,44 @@ abstract class Screen extends Activity{
   draw();say("已修改 "+n+" 笔");
   if(n>0)m().autoSend();
  }
- void deleteCategory(String cat){
-  String from=ym()+"-01",to=ym()+"-31";
-  long mMon=0,mAll=0;int lMon=0,lAll=0;
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT count(*) FROM mirror WHERE category LIKE ?",new String[]{cat+"%"})){if(c.moveToFirst())mAll=c.getLong(0);}
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT count(*) FROM mirror WHERE category LIKE ? AND day>=? AND day<=?",new String[]{cat+"%",from,to})){if(c.moveToFirst())mMon=c.getLong(0);}
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT data FROM entries WHERE "+Store.LOCAL_ROWS,null)){
-   while(c.moveToNext())try{
-    JSONObject o=new JSONObject(c.getString(0));
-    if(!o.optString("category","").startsWith(cat))continue;
-    lAll++;String date=o.optString("date","");if(date.compareTo(from)>=0&&date.compareTo(to)<=0)lMon++;
-   }catch(Exception ignored){}
-  }
-  long all=mAll+lAll,mon=mMon+lMon;
-  if(all==0){say("「"+cat+"」名下没有账单");return;}
-  AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("批量删除「"+cat+"」的账单？")
-   .setMessage("本月 "+mon+" 笔，全部时间共 "+all+" 笔。"+m().deletionWarning(false))
-   .setNegativeButton("取消",null)
-   .setPositiveButton("删除本月 "+mon+" 笔",(d,i)->doDeleteCategory(cat,true));
-  if(all>mon)b.setNeutralButton("删除全部 "+all+" 笔",(d,i)->doDeleteCategory(cat,false));
-  b.show();
+ boolean categoryMatch(String category,String kind,String target){
+  String name=category==null||category.isEmpty()?"待分类":category.split("/",2)[0];
+  return target.equals(name)&&(statsIncome?"收入":"支出").equals(kind);
  }
- void doDeleteCategory(String cat,boolean onlyMonth){
-  int n=0;
-  ArrayList<Long> ids=new ArrayList<>();
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id FROM mirror WHERE category LIKE ?"+(onlyMonth?" AND day>=? AND day<=?":""),onlyMonth?new String[]{cat+"%",ym()+"-01",ym()+"-31"}:new String[]{cat+"%"})){
-   while(c.moveToNext())ids.add(c.getLong(0));
+ ArrayList<String> categoryIds(String cat,boolean onlyMonth){
+  String prefix=ym()+"-";
+  ArrayList<String> ids=new ArrayList<>();
+  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,category,kind,day FROM mirror WHERE kind=?",new String[]{statsIncome?"收入":"支出"})){
+   while(c.moveToNext()){
+    if(onlyMonth&&(c.isNull(3)||!c.getString(3).startsWith(prefix)))continue;
+    if(categoryMatch(c.getString(1),c.getString(2),cat))ids.add("#"+c.getLong(0));
+   }
   }
-  for(long id:ids){db.editMirror(id,null,true);n++;}
-  ArrayList<String> localIds=new ArrayList<>();
   try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,data FROM entries WHERE "+Store.LOCAL_ROWS,null)){
    while(c.moveToNext())try{
     JSONObject o=new JSONObject(c.getString(1));
-    if(!o.optString("category","").startsWith(cat))continue;
-    String date=o.optString("date","");
-    if(onlyMonth&&!(date.compareTo(ym()+"-01")>=0&&date.compareTo(ym()+"-31")<=0))continue;
-    localIds.add(c.getString(0));
+    if(onlyMonth&&!o.optString("date").startsWith(prefix))continue;
+    if(categoryMatch(o.optString("category",""),o.optString("type","支出"),cat))ids.add("L:"+c.getString(0));
    }catch(Exception ignored){}
   }
-  for(String id:localIds){db.deleteLocal(id);n++;}
+  return ids;
+ }
+ void deleteCategory(String cat){
+  ArrayList<String> all=categoryIds(cat,false),mon=categoryIds(cat,true);
+  if(all.isEmpty()){say("「"+cat+"」名下没有账单");return;}
+  AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("批量删除「"+cat+"」的"+(statsIncome?"收入":"支出")+"？")
+   .setMessage(ym()+" 共 "+mon.size()+" 笔，全部时间共 "+all.size()+" 笔。"+m().deletionWarning(false))
+   .setNegativeButton("取消",null)
+   .setPositiveButton("删除本月 "+mon.size()+" 笔",(d,i)->doDeleteCategory(cat,mon));
+  if(all.size()>mon.size())b.setNeutralButton("删除全部 "+all.size()+" 笔",(d,i)->doDeleteCategory(cat,all));
+  b.show();
+ }
+ void doDeleteCategory(String cat,List<String> ids){
+  int n=ids.size();
+  for(String key:ids){
+   if(key.startsWith("#"))db.editMirror(Long.parseLong(key.substring(1)),null,true);
+   else db.deleteLocal(key.substring(2));
+  }
   if(filter.equals(cat))filter="";
   draw();say("已删除 "+n+" 笔");
   if(n>0)m().autoSend();
@@ -1128,18 +1181,66 @@ abstract class Screen extends Activity{
    col.addView(emp);
   }
  }
+ TextView amountLabel(String text,int max,int color){
+  TextView t=num(label(text,max,color,true));t.setSingleLine();t.setHorizontallyScrolling(false);
+  t.setAutoSizeTextTypeUniformWithConfiguration(9,max,1,1);t.setGravity(Gravity.CENTER_VERTICAL);return t;
+ }
+ String axis(int i){return period==DAILY?i+"时":(i+1)+(period==YEARLY?"月":"日");}
  void stats(Report a){
-  col.addView(txtHeader("每日净支出"));
-  LinearLayout bars=layout(false);bars.setBackground(cardBg(22));bars.setPadding(pad,pad,pad,dp(14));elevate(bars,1.5f);
-  bars.addView(num(label(money(a.cost)+"  ·  "+a.count+" 笔交易",17,INK,true)));space(bars,4);
-  bars.addView(new Plot(a,false),size(-1,dp(146)));col.addView(bars);
-  col.addView(txtHeader("钱花在哪儿"));
-  if(a.keys.isEmpty()){
-   LinearLayout emp=layout(false);emp.setBackground(cardBg(18));emp.setPadding(dp(20),dp(26),dp(20),dp(26));emp.setGravity(Gravity.CENTER_HORIZONTAL);
-   emp.addView(label("本月还没有支出记录",14,MUTED,false));col.addView(emp);return;
+  LinearLayout switcher=layout(true);switcher.setBackground(cardBg(16));switcher.setPadding(dp(4),dp(4),dp(4),dp(4));
+  String[] periods={"每日","每月","每年"};
+  for(int i=0;i<3;i++){
+   final int value=i;boolean on=i==period;
+   TextView t=label(periods[i],14,on?WHITE:SUB,true);t.setGravity(Gravity.CENTER);t.setSelected(on);
+   t.setBackground(on?pressFillBg(GREEN,0x30ffffff,12):pressFillBg(0,0x140d6b5d,12));
+   t.setOnClickListener(v->{
+    if(value==DAILY&&period!=DAILY&&ym().equals(fmt("yyyy-MM",new Date())))month=Calendar.getInstance();
+    period=value;home(1);
+   });pressable(t);switcher.addView(t,new LinearLayout.LayoutParams(0,dp(40),1));
   }
+  col.addView(switcher);space(col,10);
+  LinearLayout dates=layout(true);
+  TextView prev=chip("‹",v->stepPeriod(-1)),next=chip("›",v->stepPeriod(1));
+  prev.setContentDescription("上一周期");next.setContentDescription("下一周期");
+  dates.addView(prev);TextView center=num(label(periodTitle()+" ▾",17,INK,true));
+  center.setGravity(Gravity.CENTER);center.setMinHeight(dp(44));center.setOnClickListener(v->pickPeriod());
+  fill(dates,center);dates.addView(next);col.addView(dates);space(col,10);
+  String kind=statsIncome?"收入":"支出";
+  if(!filter.isEmpty()){
+   LinearLayout row=layout(true);row.addView(chip("‹ 统计",v->home(1)));space(row,10);
+   TextView title=label(filter+" · "+kind+" "+a.hits+" 笔",15,INK,true);fit(title);fill(row,title);
+   col.addView(row);space(col,8);
+   col.addView(num(label(money(a.groups.getOrDefault(filter,0L)),23,statsIncome?GREEN:SPENT_TEXT,true)));
+   space(col,10);return;
+  }
+  LinearLayout bars=layout(false);bars.setBackground(cardBg(22));bars.setPadding(dp(12),dp(12),dp(12),dp(12));elevate(bars,1.5f);
+  LinearLayout totals=layout(true);
+  for(int i=0;i<2;i++){
+   final boolean income=i==1;boolean on=statsIncome==income;int color=income?GREEN:SPENT_TEXT;
+   if(income)space(totals,8);
+   LinearLayout item=layout(false);item.setPadding(dp(12),dp(10),dp(12),dp(8));
+   item.setBackground(on?strokeBox(income?MINT:SPENT_BG,color,1,15):box(SUBTLE,15));
+   item.setSelected(on);item.addView(label(income?"总收入":"总支出",13,on?color:SUB,true));
+   item.addView(amountLabel(money(income?a.earn:a.gross),21,on?color:INK),size(-1,dp(34)));
+   item.setOnClickListener(v->{statsIncome=income;home(1);});pressable(item);fill(totals,item);
+  }
+  bars.addView(totals);space(bars,10);
+  String line="结余 "+money(a.earn-a.cost)+(a.refund>0?"    退款 "+money(a.refund):"");
+  bars.addView(amountLabel(line,14,INK),size(-1,dp(22)));
+  space(bars,12);bars.addView(label(kind+"趋势 · "+(period==DAILY?"按小时":period==YEARLY?"按月":"按日"),13,SUB,true));
+  if(a.groups.isEmpty()){
+   space(bars,14);bars.addView(label("这段时间还没有"+kind+"记录",14,MUTED,false));
+  }else{
+   bars.addView(new Plot(a,false),size(-1,dp(128)));
+   if(a.unknownTime>0)bars.addView(label("未标时间 "+money(a.unknownTime)+"，已计入总额",12,MUTED,false));
+  }
+  col.addView(bars);
+  if(a.groups.isEmpty())return;
+  col.addView(txtHeader(kind+"构成"));
   LinearLayout card=layout(false);card.setPadding(pad,dp(18),pad,dp(10));card.setBackground(cardBg(22));elevate(card,1.5f);col.addView(card);
-  FrameLayout ring=new FrameLayout(this);ring.addView(new Plot(a,true));TextView total=num(label("净支出\n"+money(a.cost),16,INK,true));total.setGravity(Gravity.CENTER);total.setLineSpacing(dp(3),1f);ring.addView(total);card.addView(ring,size(-1,dp(170)));
+  FrameLayout ring=new FrameLayout(this);ring.addView(new Plot(a,true));TextView total=num(label(kind+"\n"+money(statsIncome?a.earn:a.gross),16,INK,true));total.setGravity(Gravity.CENTER);total.setLineSpacing(dp(3),1f);
+  total.setAutoSizeTextTypeUniformWithConfiguration(8,16,1,1);
+  ring.addView(total,new FrameLayout.LayoutParams(dp(108),dp(66),Gravity.CENTER));card.addView(ring,size(-1,dp(170)));
   space(card,12);long positive=0;for(long n:a.groups.values())positive+=Math.max(0,n);
   for(int i=0;i<a.keys.size();i++){
    if(i>0){View div=new View(this);div.setBackgroundColor(SUBTLE);LinearLayout.LayoutParams dlp=size(-1,Math.max(1,dp(1)));dlp.leftMargin=dp(38);card.addView(div,dlp);}
@@ -1149,10 +1250,11 @@ abstract class Screen extends Activity{
    TextView name=label(k,15,INK,true);name.setPadding(dp(10),0,dp(6),0);fit(name);fill(row,name);
    TextView pct=num(label(n>0?String.format(Locale.US,"%.1f%%",100.0*n/positive):"退回",12,MUTED,false));pct.setPadding(0,0,dp(10),0);row.addView(pct);
    row.addView(num(label(money(n)+" ›",15,GREEN,true)));
-   row.setOnClickListener(v->{filter=k;query="";flow="all";tab=0;limit=40;draw();});
-   row.setOnLongClickListener(v->{deleteCategory(k);return true;});pressable(row);card.addView(row,size(-1,dp(50)));
+   row.setOnClickListener(v->{filter=k;limit=40;draw();});
+   if(period==MONTHLY)row.setOnLongClickListener(v->{deleteCategory(k);return true;});
+   pressable(row);card.addView(row,size(-1,dp(50)));
   }
-  txt("点分类查看对应明细，长按分类可批量删除它的账单。占比按净支出为正的分类计算。",12);
+  txt("点分类查看明细。"+(period==MONTHLY?"长按分类可批量删除。":"")+"退款只计入结余，不计入收入或总支出。",12);
  }
  class Transactions extends BaseAdapter{
   Report report;Transactions(Report a){report=a;}
@@ -1162,11 +1264,16 @@ abstract class Screen extends Activity{
   public View getView(int pos,View old,ViewGroup parent){
    Holder v=old==null?new Holder():(Holder)old.getTag();Entry e=getItem(pos);
    boolean first=tab!=CALENDAR&&(pos==0||!getItem(pos-1).date.equals(e.date));
-   v.day.setVisibility(first?View.VISIBLE:View.GONE);
+   v.dateRow.setVisibility(first?View.VISIBLE:View.GONE);
    if(first){
     String date=e.date.substring(5).replace("-"," 月 ")+" 日";
     try{Date d=new SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(e.date);date=fmt("yyyy年M月d日 · E",d);if(e.date.equals(fmt("yyyy-MM-dd",new Date())))date="今天 · "+fmt("M月d日",d);}catch(Exception ignored){}
     v.day.setText(date);
+    v.daily.setVisibility(tab==0?View.VISIBLE:View.GONE);
+    if(tab==0){
+     v.daily.setText("当日支出 "+money(report.dailySpend.getOrDefault(e.date,0L)));
+     v.dateRow.setOnClickListener(x->{if(selecting)return;month=calendarFor(e.date);period=DAILY;statsIncome=false;home(1);});
+    }else v.dateRow.setOnClickListener(null);
    }
    String cat=e.cat();
    v.badge.setCat(cat,catColor(cat));
@@ -1198,16 +1305,20 @@ abstract class Screen extends Activity{
    v.title.setOnClickListener(x->{if(selecting)v.check.toggle();else quickNote(e);});
    v.note.setOnClickListener(x->{if(selecting)v.check.toggle();else quickCategory(e);});
    v.row.setOnClickListener(x->{if(selecting)v.check.toggle();else editEntry(e);});
-   v.row.setOnLongClickListener(x->{if(!selecting){selecting=true;selected.clear();selected.add(e.key());draw();}else v.check.toggle();return true;});
+   v.row.setOnLongClickListener(x->{if(tab==1)return false;if(!selecting){selecting=true;selected.clear();selected.add(e.key());draw();}else v.check.toggle();return true;});
    return v.wrap;
   }
  }
  class Holder{
   LinearLayout wrap=layout(false),row=layout(true);
   TextView day=num(label("",13,MUTED,true)),title=label("",16,INK,true),note=label("",12,GREEN,false),side=num(label("",17,INK,false));
+  LinearLayout dateRow=layout(true);
+  TextView daily=amountLabel("",13,INK);
   CheckBox check;Icons.CatIcon badge;
   Holder(){
-   wrap.setTag(this);day.setPadding(dp(4),dp(12),0,dp(7));wrap.addView(day);
+   wrap.setTag(this);dateRow.setPadding(dp(4),dp(8),dp(4),dp(4));fit(day);
+   fill(dateRow,day);daily.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+   dateRow.addView(daily,new LinearLayout.LayoutParams(0,dp(28),1));wrap.addView(dateRow);
    row.setPadding(dp(13),dp(13),dp(14),dp(13));row.setBackground(pressCardBg(16));elevate(row,1f);pressable(row);
    row.setBaselineAligned(false);
    check=new CheckBox(Screen.this);check.setVisibility(View.GONE);check.setScaleX(0.92f);check.setScaleY(0.92f);check.setPadding(0,0,dp(2),0);
@@ -1391,7 +1502,7 @@ abstract class Screen extends Activity{
  class Plot extends View{
   Report a;boolean circle;Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float progress=1f;ValueAnimator anim;
   Plot(Report x,boolean ring){
-   super(Screen.this);a=x;circle=ring;setContentDescription(ring?"支出分类占比":"每日净支出柱状图");
+   super(Screen.this);a=x;circle=ring;setContentDescription((tab==1&&statsIncome?"收入":"支出")+(ring?"分类占比":"趋势柱状图"));
    if(animEnabled()){
     progress=0f;
     anim=ValueAnimator.ofFloat(0f,1f);
@@ -1418,7 +1529,7 @@ abstract class Screen extends Activity{
      start+=span;budget-=span;
     }
    }else{
-    int n=month.getActualMaximum(Calendar.DAY_OF_MONTH);float step=(float)w/n;
+    int n=period==DAILY?24:period==YEARLY?12:month.getActualMaximum(Calendar.DAY_OF_MONTH);float step=(float)w/n;
     long hi=0,lo=0;int peak=0;
     for(int i=0;i<n;i++){if(a.days[i]>hi){hi=a.days[i];peak=i;}lo=Math.min(lo,a.days[i]);}
     float topPad=dp(30),botPad=dp(20);
@@ -1429,25 +1540,25 @@ abstract class Screen extends Activity{
     p.setTextSize(dp(11));p.setTextAlign(Paint.Align.CENTER);
     for(int i=0;i<n;i++){
      float x=(i+.5f)*step,y=zero-a.days[i]*unit*progress;
-     p.setColor(a.days[i]<0?SPENT:i==peak?GREEN:0xff8fcbb7);
+     p.setColor(statsIncome?(i==peak?GREEN:0xff8fcbb7):(i==peak?SPENT:0xfff3bba3));
      if(a.days[i]!=0){
       float barTop=Math.min(y,zero),barBot=Math.max(y,zero);
       if(barBot-barTop<dp(3)&&progress>0.2f)barTop=barBot-dp(3);
       c.drawRoundRect(x-step*.34f,barTop,x+step*.34f,barBot,dp(3),dp(3),p);
      }
-     if(i==0||i==n-1||(i+1)%7==0&&i<n-4){p.setColor(MUTED);c.drawText(""+(i+1),Math.max(dp(8),Math.min(w-dp(8),x)),h-dp(3),p);}
+     if(i==0||i==n-1||(period==DAILY?i%6==0:period==YEARLY?(i+1)%3==0:(i+1)%7==0&&i<n-4)){p.setColor(MUTED);c.drawText(""+(period==DAILY?i:i+1),Math.max(dp(8),Math.min(w-dp(8),x)),h-dp(3),p);}
     }
     if(hi>0){
-     String s=(peak+1)+"日 "+money(hi);
+     String s=axis(peak)+" "+money(hi);
      p.setTextSize(dp(11));p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
      float tw=p.measureText(s),pw=tw+dp(16),ph=dp(22);
      float cx=Math.max(pw/2f,Math.min(w-pw/2f,step*(peak+.5f)));
-     p.setColor(MINT);c.drawRoundRect(cx-pw/2f,dp(2),cx+pw/2f,dp(2)+ph,ph/2f,ph/2f,p);
-     p.setColor(GREEN);c.drawText(s,cx,dp(2)+ph*0.72f,p);
+     p.setColor(statsIncome?MINT:SPENT_BG);c.drawRoundRect(cx-pw/2f,dp(2),cx+pw/2f,dp(2)+ph,ph/2f,ph/2f,p);
+     p.setColor(statsIncome?GREEN:SPENT_TEXT);c.drawText(s,cx,dp(2)+ph*0.72f,p);
      p.setTypeface(Typeface.DEFAULT);
     }
    }
   }
  }
- public void onBackPressed(){if(shotsPage)closeShots();else if(selecting){selecting=false;selected.clear();selCount=null;draw();}else if(addStep>0){addStep=0;draw();}else if(tab==3&&editionPage)home(3);else if(tab!=0||!query.isEmpty()||!filter.isEmpty()||!flow.equals("all"))home(0);else super.onBackPressed();}
+ public void onBackPressed(){if(shotsPage)closeShots();else if(selecting){selecting=false;selected.clear();selCount=null;draw();}else if(addStep>0){addStep=0;draw();}else if(tab==1&&!filter.isEmpty())home(1);else if(tab==3&&editionPage)home(3);else if(tab!=0||!query.isEmpty()||!filter.isEmpty()||!flow.equals("all"))home(0);else super.onBackPressed();}
 }

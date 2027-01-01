@@ -36,6 +36,52 @@ public class OrderRegression {
   s.db.prefs.edit().putString("identity",cert).apply();
   assertEquals(cert,scanner.connect("QJ7~"+payload).getString("cert"));
  }
+ void sample(String id,String date,String kind,String cat,int cents,String clock)throws Exception{
+  JSONObject o=new JSONObject().put("merchant","sample").put("date",date).put("time",clock).put("type",kind).put("category",cat).put("cents",cents);
+  s.db.insertLocal(id,o);
+  if(id.equals("mirror"))s.db.confirmLocal(id,98,o,o.toString());
+ }
+ @Test public void periodsAndGroups()throws Exception{
+  sample("mirror","2024-02-29","支出","餐饮/午饭",1234,"12:20");
+  sample("food","2024-02-29","支出","餐饮",200,"");
+  sample("refund","2024-02-29","退款","餐饮",120,"12:30");
+  sample("income","2024-02-29","收入","工资",5000,"09:00");
+  sample("transfer","2024-02-29","转账","其他",3000,"09:00");
+  sample("other","2024-02-18","支出","交通",800,"08:00");
+  sample("year","2024-12-31","收入","工资",9000,"11:00");
+  sample("later","2025-01-01","收入","工资",30000,"11:00");
+  s.month=s.calendarFor("2024-02-29");s.tab=1;s.period=Screen.DAILY;
+  Screen.Report a=s.load();
+  assertEquals(1434,a.gross);assertEquals(1314,a.cost);assertEquals(120,a.refund);assertEquals(5000,a.earn);
+  assertEquals(1234,a.days[12]);assertEquals(200,a.unknownTime);assertEquals(1434L,(long)a.groups.get("餐饮"));
+  s.period=Screen.MONTHLY;a=s.load();assertEquals(2234,a.gross);assertEquals(1434,a.days[28]);assertEquals(800,a.days[17]);
+  s.period=Screen.YEARLY;s.statsIncome=true;s.filter="工资";a=s.load();
+  assertEquals(14000,a.earn);assertEquals(2,a.hits);assertEquals(5000,a.days[1]);assertEquals(9000,a.days[11]);
+  assertEquals(14000L,(long)a.groups.get("工资"));assertEquals(1,a.groups.size());
+  s.stepPeriod(1);assertEquals(30000,s.load().earn);
+ }
+ @Test public void dailyDetailAndPagination()throws Exception{
+  String date=s.fmt("yyyy-MM-dd",new java.util.Date());
+  for(int i=0;i<43;i++)sample("x"+i,date,"支出","交通",100,"12:00");
+  sample("extra",date,"退款","交通",400,"13:00");
+  s.home(0);Screen.Report a=s.load();
+  assertEquals(40,a.list.size());assertEquals(4300L,(long)a.dailySpend.get(date));
+  assertNotNull(text(s.col,"本月总支出"));assertNotNull(text(s.col,"今日支出"));
+  Screen.Transactions tx=s.new Transactions(a);
+  View line=tx.getView(0,null,null);assertNotNull(text(line,"当日支出 ¥43.00"));
+  tap((View)text(line,"当日支出 ¥43.00").getParent());assertEquals(1,s.tab);assertEquals(Screen.DAILY,s.period);
+ }
+ @Test public void statsNavigation()throws Exception{
+  sample("a","2024-05-02","收入","工资",10000,"13:15");
+  sample("b","2024-05-02","支出","工资",2000,"10:15");
+  sample("c","2024-05-02","收入","工资补贴",3400,"10:20");
+  s.month=s.calendarFor("2024-05-02");s.home(1);tap(text(s.col,"每年"));
+  tap((View)text(s.col,"总收入").getParent());assertNotNull(text(s.col,"收入构成"));
+  tap((View)text(s.col,"工资").getParent());assertEquals(1,s.load().hits);assertEquals("a",s.load().list.get(0).localId);
+  s.onBackPressed();assertEquals(1,s.tab);assertTrue(s.filter.isEmpty());
+  tap(text(s.col,"每月"));assertEquals(1,s.categoryIds("工资",true).size());assertEquals("L:a",s.categoryIds("工资",true).get(0));
+  tap((View)text(s.col,"总支出").getParent());assertNotNull(text(s.col,"支出构成"));assertEquals("L:b",s.categoryIds("工资",true).get(0));
+ }
  @Test public void dailyTotals()throws Exception{
   String day="2026-03-20";
   JSONObject x=new JSONObject().put("date",day).put("category","餐饮/午餐").put("cents",2400).put("merchant","sample");
