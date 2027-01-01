@@ -35,9 +35,7 @@ public class Sync extends JobService{
   String post(String path,String body)throws Exception{
    if(!db.prefs.getString("pair","").equals(pair.toString()))throw new IOException();
    if(host.startsWith("100.")&&!external){
-    String response=Mesh.request(db,host,pair,path,body);
-    if(path.equals("/apk"))Inbox.acceptMeshApk(db);
-    return response;
+    return Mesh.request(db,host,pair,path,body);
    }
    HttpsURLConnection h=(HttpsURLConnection)new URL("https://"+host+":28473"+path).openConnection(Proxy.NO_PROXY);
    try{
@@ -52,47 +50,8 @@ public class Sync extends JobService{
     }
     int status=h.getResponseCode();
     if(status!=200)throw new Rejected(status);
-    if(path.equals("/apk")){
-     try(InputStream in=h.getInputStream();OutputStream out=new FileOutputStream(Inbox.apk(db))){Inbox.copy(in,out,64<<20);}return "OK";
-    }
     return read(h.getInputStream());
    }finally{h.disconnect();}
-  }
- }
- static class Watch implements Runnable {
-  final Store db;
-  volatile boolean closed;
-  volatile HttpsURLConnection active;
-  Watch(Store d){db=d;}
-  synchronized void close(){closed=true;notifyAll();HttpsURLConnection h=active;if(h!=null)new Thread(h::disconnect).start();}
-  public void run(){
-   try{
-    String key=db.prefs.getString("pair","");
-    JSONObject p=new JSONObject(key);
-    String host=null;
-    JSONArray a=p.getJSONArray("hosts");
-    for(int i=0;i<a.length();i++)if(!a.getString(i).startsWith("100.")&&a.getString(i).matches("[0-9.]{7,15}")){host=a.getString(i);break;}
-    if(host==null)return;
-    SSLSocketFactory sf=factory(p);
-    int installed=db.ctx.getPackageManager().getPackageInfo(db.ctx.getPackageName(),0).versionCode;
-    while(!closed&&db.prefs.getString("pair","").equals(key)){
-     HttpsURLConnection h=(HttpsURLConnection)new URL("https://"+host+":28473/watch").openConnection(Proxy.NO_PROXY);
-     active=h;
-     try{
-      if(closed)return;
-      h.setConnectTimeout(2700);h.setReadTimeout(58000);h.setSSLSocketFactory(sf);h.setInstanceFollowRedirects(false);h.setRequestMethod("POST");
-      h.setRequestProperty("Authorization","Bearer "+p.getString("token"));
-      h.setRequestProperty("X-Installed",Integer.toString(installed));
-      int v=new JSONObject(read(h.getInputStream())).optInt("version");
-      if(v>installed&&!closed){
-       int have=0;try{have=new JSONObject(db.prefs.getString("update","{}")).optInt("version");}catch(Exception ignored){}
-       if(v>have)send(db);
-       synchronized(this){if(!closed)wait(db.prefs.getBoolean("updateRetry",false)?120000L:8000L);}
-       continue;
-      }
-     }finally{h.disconnect();active=null;}
-    }
-   }catch(Exception ignored){}
   }
  }
  // 先上传本机新记录、再提交本机修改/删除，最后拉取电脑端增量
@@ -107,8 +66,7 @@ public class Sync extends JobService{
  }
  static final class EditRejected extends Exception{}
  static final class InvalidInvite extends Exception{}
- static boolean push(Store db,Link link)throws Exception{return push(db,link,false);}
- static boolean push(Store db,Link link,boolean forceUpdate)throws Exception{
+ static boolean push(Store db,Link link)throws Exception{
   JSONObject p=link.pair;
   if(p.has("invite")){
    JSONObject response=new JSONObject(link.post("/activate",new JSONObject().put("code",p.getString("invite")).toString()));
@@ -154,14 +112,13 @@ public class Sync extends JobService{
    if(!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
    db.getWritableDatabase().execSQL("DELETE FROM edits WHERE pc=? AND op=? AND fields=? AND stamp=?",row);
   }
-  Inbox.refresh(db,link,forceUpdate);
+  Inbox.refresh(db,link);
   if(rejected)throw new EditRejected();
   return true;
  }
- static synchronized boolean send(Store db){return send(db,false,false);}
- static synchronized boolean send(Store db,boolean quick){return send(db,quick,false);}
+ static synchronized boolean send(Store db){return send(db,false);}
  // 保存后的自动同步与手动同步都优先使用局域网。
- static synchronized boolean send(Store db,boolean quick,boolean forceUpdate){
+ static synchronized boolean send(Store db,boolean quick){
   if(!db.syncEnabled())return false;
   JSONObject pair;JSONArray hosts;
   try{pair=new JSONObject(db.prefs.getString("pair",""));hosts=pair.getJSONArray("hosts");}catch(Exception e){return false;}
@@ -180,11 +137,11 @@ public class Sync extends JobService{
     }
     boolean ok;
     if(remote){
-     try{ok=push(db,link,forceUpdate);}catch(IOException failure){
+     try{ok=push(db,link);}catch(IOException failure){
       if(!link.external)throw failure;
-      link.external=false;ok=push(db,link,forceUpdate);
+      link.external=false;ok=push(db,link);
      }
-    }else ok=push(db,link,forceUpdate);
+    }else ok=push(db,link);
     if(ok&&db.syncEnabled()){
      db.prefs.edit().putString("msg",db.pending()?"部分修改等待下次同步":(remote?"Tailscale 私网":"局域网")+" · 已同步").apply();
      if(remote)db.prefs.edit().putBoolean("tailscaleReady",true).apply();

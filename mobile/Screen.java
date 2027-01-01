@@ -24,7 +24,7 @@ abstract class Screen extends Activity{
  static final int TODAY_SPEND=0xffffc18a;
  int tab=0,limit=40,lastScreenKey=-1;
  boolean motionPage,editionPage,shotsPage,shotsFromAdd;
- String filter="",query="",flow="all";
+ String filter="",query="",flow="out";
  boolean selecting;final HashSet<String> selected=new HashSet<>();TextView selCount;
  Calendar month=Calendar.getInstance();
  static final int DAILY=0,MONTHLY=1,YEARLY=2;
@@ -177,7 +177,7 @@ abstract class Screen extends Activity{
  void openEdition(){motionPage=false;tab=3;editionPage=true;shotsPage=false;addStep=0;draw();}
  void openShots(boolean fromAdd){shotsPage=true;shotsFromAdd=fromAdd;editionPage=false;draw();}
  void closeShots(){shotsPage=false;if(shotsFromAdd){addStep=1;}else{tab=3;addStep=0;}draw();}
- void home(int index){motionPage=false;editionPage=false;shotsPage=false;tab=index;filter="";query="";flow="all";limit=40;addStep=0;selecting=false;selected.clear();draw();}
+ void home(int index){motionPage=false;editionPage=false;shotsPage=false;tab=index;filter="";query="";flow=index==0?"out":"all";limit=40;addStep=0;selecting=false;selected.clear();draw();}
  void hideSoft(){try{InputMethodManager im=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(im!=null&&getCurrentFocus()!=null)im.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(),0);}catch(Exception ignored){}}
  // Keep the previous page only while the circular transition is visible.
  static final class EntryPage extends LinearLayout{
@@ -185,14 +185,24 @@ abstract class Screen extends Activity{
   float xRatio,yRatio,progress=1;
   EntryPage(Context context){super(context);setOrientation(VERTICAL);setClickable(true);}
   // progress is elapsed time, so even an interrupted reveal retraces the same curve.
-  // The radius slope matches at both joins (0.5), with no pause at either boundary.
-  static float radiusFraction(float t){
+  float first=.1f,last=.2f;
+  // Match the slopes at both boundaries, even when a phase is very short.
+  static float radiusFraction(float t,float first,float last){
    if(t<=0)return 0;
    if(t>=1)return 1;
-   if(t<.1f)return t*(2.5f-10f*t);
-   if(t<=.8f)return .15f+.5f*(t-.1f);
-   float u=(t-.8f)*5f;
-   return .5f+u*(.1f+u*(.95f-.55f*u));
+   float middle=1-first-last;
+   float slope=Math.min(.35f/middle,Math.min(.15f/first,.5f/last));
+   if(t<first){
+    float u=t/first;
+    return slope*t+(.15f-slope*first)*u*(2-u);
+   }
+   if(t<=1-last){
+    float u=(t-first)/middle;
+    return .15f+slope*(t-first)+(.35f-slope*middle)*u*u*(3-2*u);
+   }
+   float u=(t-(1-last))/last;
+   float start=slope*last;
+   return .5f+u*(start+u*((1.15f-2*start)+(start-.65f)*u));
   }
   static float radius(float x,float y,int w,int h){
    return (float)Math.hypot(Math.max(x,w-x),Math.max(y,h-y));
@@ -202,7 +212,7 @@ abstract class Screen extends Activity{
    if(progress<=0)return;
    int w=getWidth(),h=getHeight();
    float x=xRatio*w,y=yRatio*h;
-   mask.rewind();mask.addCircle(x,y,radiusFraction(progress)*radius(x,y,w,h),Path.Direction.CW);
+   mask.rewind();mask.addCircle(x,y,radiusFraction(progress,first,last)*radius(x,y,w,h),Path.Direction.CW);
    int save=canvas.save();canvas.clipPath(mask);
    super.draw(canvas);canvas.restoreToCount(save);
   }
@@ -219,41 +229,77 @@ abstract class Screen extends Activity{
  int entryMs(){
   return Math.max(MIN_MS,Math.min(MAX_MS,db.prefs.getInt(ENTRY_MS,600)));
  }
- String phaseTimes(int ms){
-  return "起步 "+ms/10+"  ·  缓慢展开 "+ms*7/10+"  ·  铺满 "+ms/5+" 毫秒";
+ static final String FIRST="entry.firstPct",LAST="entry.lastPct";
+ int[] phaseSplit(){
+  int a=db.prefs.getInt(FIRST,10),c=db.prefs.getInt(LAST,20);
+  if(a<5||c<5||a>90||c>90||a+c>95)return new int[]{10,70,20};
+  return new int[]{a,100-a-c,c};
  }
- void durationControl(LinearLayout card){
-  String title="总时长";
-  TextView phases=label(phaseTimes(entryMs()),13,SUB,false);
-  LinearLayout row=layout(true);fill(row,label(title,16,INK,true));
-  TextView value=num(chip(entryMs()+" 毫秒",null));row.addView(value);card.addView(row);
-  SeekBar slider=new SeekBar(this);
-  slider.setMax((MAX_MS-MIN_MS)/STEP_MS);slider.setProgress((entryMs()-MIN_MS)/STEP_MS);
-  android.content.res.ColorStateList tint=android.content.res.ColorStateList.valueOf(GREEN);
-  slider.setThumbTintList(tint);slider.setProgressTintList(tint);
-  slider.setContentDescription(title+"，"+value.getText());
-  slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-   boolean tracking;
-   void save(){db.prefs.edit().putInt(ENTRY_MS,MIN_MS+slider.getProgress()*STEP_MS).apply();}
-   public void onStartTrackingTouch(SeekBar b){tracking=true;}
-   public void onStopTrackingTouch(SeekBar b){tracking=false;save();}
-   public void onProgressChanged(SeekBar b,int progress,boolean user){
-    int ms=MIN_MS+progress*STEP_MS;
-    value.setText(ms+" 毫秒");phases.setText(phaseTimes(ms));
-    b.setContentDescription(title+"，"+value.getText());
-    if(!tracking)save();
+ // Adjust the middle phase first when moving either end, so both ends can be set precisely.
+ static void redistribute(int[] parts,int i,int pct){
+  int balance=i==1?2:1,keep=3-i-balance;
+  parts[i]=pct;parts[keep]=Math.min(parts[keep],95-pct);parts[balance]=100-pct-parts[keep];
+ }
+ class MotionControls implements SeekBar.OnSeekBarChangeListener{
+  final String[] titles={"总时长","快速起步","缓慢展开","加速铺满"};
+  final SeekBar[] bars=new SeekBar[4];
+  final TextView[] values=new TextView[4];
+  final int[] parts=phaseSplit();
+  int ms=entryMs();
+  boolean changing,tracking;
+  int[] baseline;
+  MotionControls(LinearLayout card){
+   ColorStateList tint=ColorStateList.valueOf(GREEN);
+   for(int i=0;i<4;i++){
+    LinearLayout row=layout(true);fill(row,label(titles[i],i==0?16:14,INK,true));
+    values[i]=num(label("",14,GREEN,true));row.addView(values[i]);card.addView(row);
+    SeekBar b=bars[i]=new SeekBar(Screen.this);
+    b.setMax(i==0?(MAX_MS-MIN_MS)/STEP_MS:85);
+    b.setThumbTintList(tint);b.setProgressTintList(tint);
+    b.setOnSeekBarChangeListener(this);card.addView(b,size(-1,dp(48)));
+    if(i==0){
+     card.addView(label("分段占比合计 100%，拖动时自动调整其余阶段。",13,SUB,false));
+     space(card,16);
+    }
    }
-  });
-  card.addView(slider,size(-1,dp(48)));
-  card.addView(phases);space(card,10);
+   render();
+  }
+  void render(){
+   changing=true;
+   int used=0,pct=0;
+   for(int i=0;i<4;i++){
+    int n=i==0?ms:parts[i-1];
+    if(i>0)pct+=n;
+    int time=i==0?ms:Math.round(ms*pct/100f)-used;
+    if(i>0)used+=time;
+    String text=(i==0?"":n+"%  ·  ")+time+" 毫秒";
+    values[i].setText(text);bars[i].setContentDescription(titles[i]+"，"+text);
+    bars[i].setProgress(i==0?(ms-MIN_MS)/STEP_MS:n-5);
+   }
+   changing=false;
+  }
+  void save(){
+   db.prefs.edit().putInt(ENTRY_MS,ms).putInt(FIRST,parts[0]).putInt(LAST,parts[2]).apply();
+  }
+  public void onStartTrackingTouch(SeekBar b){tracking=true;baseline=parts.clone();}
+  public void onStopTrackingTouch(SeekBar b){tracking=false;baseline=null;save();}
+  public void onProgressChanged(SeekBar b,int progress,boolean user){
+   if(changing)return;
+   if(b==bars[0])ms=MIN_MS+progress*STEP_MS;
+   else{
+    if(baseline!=null)System.arraycopy(baseline,0,parts,0,3);
+    redistribute(parts,b==bars[1]?0:b==bars[2]?1:2,progress+5);
+   }
+   render();if(!tracking)save();
+  }
  }
  void motionSettings(LinearLayout root){
   LinearLayout card=layout(false);card.setBackground(cardBg(22));card.setPadding(pad,pad,pad,dp(8));
   LinearLayout row=layout(true);fill(row,label("动画时长",18,INK,true));
   row.addView(chip("恢复默认",v->{
-   db.prefs.edit().remove(ENTRY_MS).remove("entry.closeMs").apply();draw();
+   db.prefs.edit().remove(ENTRY_MS).remove(FIRST).remove(LAST).remove("entry.closeMs").apply();draw();
   }));
-  card.addView(row);space(card,16);durationControl(card);
+  card.addView(row);space(card,16);new MotionControls(card);
   col.addView(card);space(col,16);
   txt("记一笔预览",17);
   txt(animEnabled()?"点下方「记一笔」看展开效果，再点「取消」看收回效果。调整会自动保存，预览不会记账。":"系统动画已关闭，切换页面时会跳过动画。",14);
@@ -309,6 +355,8 @@ abstract class Screen extends Activity{
    host.addView(page,direction>0?host.getChildCount():host.indexOfChild(previous),
      new ViewGroup.LayoutParams(-1,-1));
    EntryPage surface=direction>0?page:previous;
+   int[] split=phaseSplit();
+   surface.first=split[0]/100f;surface.last=split[2]/100f;
    surface.xRatio=originX;surface.yRatio=originY;surface.progress=initial;
    closingEntry=direction<0;
    ValueAnimator anim=ValueAnimator.ofFloat(initial,direction>0?1f:0f);
@@ -649,7 +697,7 @@ abstract class Screen extends Activity{
    if(filter.isEmpty()||!filter.equals(e.cat()))return;
   }else{
    if("支出".equals(e.kind))a.groups.put(e.cat(),a.groups.getOrDefault(e.cat(),0L)+e.cents);
-   if(!flow.equals("all")&&!(flow.equals("in")?"收入":"支出").equals(e.kind))return;
+   if(tab==0&&!flow.equals("all")&&!(flow.equals("in")?"收入":"支出").equals(e.kind))return;
    if(!filter.isEmpty()&&(!e.expense()||!filter.equals(e.cat())))return;
    if(!query.isEmpty()&&!(e.merchant+" "+e.category+" "+e.channel+" "+e.note+" "+e.project+" "+money(e.cents)+" "+e.date).contains(query))return;
   }
@@ -683,7 +731,7 @@ abstract class Screen extends Activity{
  }
  int count(String table,String where){return (int)DatabaseUtils.longForQuery(db.getReadableDatabase(),"SELECT count(*) FROM "+table+" WHERE "+where,null);}
  void ledger(LinearLayout root,boolean switched){
-  Report a=load();ListView list=new ListView(this);list.setDivider(null);list.setVerticalScrollBarEnabled(false);list.setPadding(pad,dp(2),pad,dp(18));list.setClipToPadding(false);
+  Report a=load();ListView list=tab==1?new StatsList():new ListView(this);list.setDivider(null);list.setVerticalScrollBarEnabled(false);list.setPadding(pad,dp(2),pad,dp(18));list.setClipToPadding(false);
   list.setSelector(android.R.color.transparent);
   if(tab==0)attachMonthSwipe(list);
   root.addView(list,new LinearLayout.LayoutParams(-1,0,1));
@@ -754,7 +802,7 @@ abstract class Screen extends Activity{
  void stepMonth(int step){
   month.set(Calendar.DAY_OF_MONTH,1);month.add(Calendar.MONTH,step);
   if(ym().equals(fmt("yyyy-MM",new Date())))month=Calendar.getInstance();
-  filter="";query="";flow="all";limit=40;selecting=false;selected.clear();
+  filter="";query="";flow="out";limit=40;selecting=false;selected.clear();
   draw();
  }
  void attachMonthSwipe(ListView list){
@@ -1140,7 +1188,7 @@ abstract class Screen extends Activity{
   return sel;
  }
  boolean matchSel(Entry e){
-  if(!flow.equals("all")&&!(flow.equals("in")?"收入":"支出").equals(e.kind))return false;
+  if(tab==0&&!flow.equals("all")&&!(flow.equals("in")?"收入":"支出").equals(e.kind))return false;
   if(!filter.isEmpty()&&(!e.expense()||!filter.equals(e.cat())))return false;
   if(!query.isEmpty()&&!(e.merchant+" "+e.category+" "+e.channel+" "+e.note+" "+e.project+" "+money(e.cents)+" "+e.date).contains(query))return false;
   return true;
@@ -1376,6 +1424,46 @@ abstract class Screen extends Activity{
   t.setAutoSizeTextTypeUniformWithConfiguration(9,max,1,1);t.setGravity(Gravity.CENTER_VERTICAL);return t;
  }
  String axis(int i){return period==DAILY?i+"时":(i+1)+(period==YEARLY?"月":"日");}
+ void switchPeriod(int value){
+  if(value<DAILY||value>YEARLY)return;
+  if(value==DAILY&&period!=DAILY&&ym().equals(fmt("yyyy-MM",new Date())))month=Calendar.getInstance();
+  period=value;home(1);
+ }
+ // Observe the whole list, including clickable charts and the period tabs.
+ class StatsList extends ListView{
+  final int slop=ViewConfiguration.get(Screen.this).getScaledTouchSlop();
+  float startX,startY;
+  boolean horizontal,locked;
+  StatsList(){super(Screen.this);}
+  @Override public boolean dispatchTouchEvent(MotionEvent e){
+   int action=e.getActionMasked();
+   if(action==MotionEvent.ACTION_DOWN){
+    startX=e.getX();startY=e.getY();horizontal=locked=false;
+   }
+   if(action==MotionEvent.ACTION_POINTER_DOWN)locked=true;
+   float dx=e.getX()-startX,dy=e.getY()-startY;
+   if(!locked&&!horizontal&&action==MotionEvent.ACTION_MOVE&&Math.max(Math.abs(dx),Math.abs(dy))>slop){
+    if(Math.abs(dx)>1.5f*Math.abs(dy)){
+     horizontal=true;
+     MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);
+     super.dispatchTouchEvent(cancel);cancel.recycle();
+    }else locked=true;
+   }
+   if(!horizontal)return super.dispatchTouchEvent(e);
+   if(action==MotionEvent.ACTION_UP&&!locked&&Math.abs(dx)>=dp(48)&&Math.abs(dx)>1.5f*Math.abs(dy)
+      &&currentList==this&&!selecting&&addStep==0){
+    int next=period+(dx<0?1:-1);
+    if(next>=DAILY&&next<=YEARLY){
+     switchPeriod(next);
+     if(animEnabled()){
+      currentList.setTranslationX(dx<0?dp(36):-dp(36));
+      currentList.animate().translationX(0).setDuration(180).setInterpolator(EASE_OUT).start();
+     }
+    }
+   }
+   return true;
+  }
+ }
  void stats(Report a){
   LinearLayout switcher=layout(true);switcher.setBackground(cardBg(16));switcher.setPadding(dp(4),dp(4),dp(4),dp(4));
   String[] periods={"每日","每月","每年"};
@@ -1383,10 +1471,7 @@ abstract class Screen extends Activity{
    final int value=i;boolean on=i==period;
    TextView t=label(periods[i],14,on?WHITE:SUB,true);t.setGravity(Gravity.CENTER);t.setSelected(on);
    t.setBackground(on?pressFillBg(GREEN,0x30ffffff,12):pressFillBg(0,0x140d6b5d,12));
-   t.setOnClickListener(v->{
-    if(value==DAILY&&period!=DAILY&&ym().equals(fmt("yyyy-MM",new Date())))month=Calendar.getInstance();
-    period=value;home(1);
-   });pressable(t);switcher.addView(t,new LinearLayout.LayoutParams(0,dp(40),1));
+   t.setOnClickListener(v->switchPeriod(value));pressable(t);switcher.addView(t,new LinearLayout.LayoutParams(0,dp(40),1));
   }
   col.addView(switcher);space(col,10);
   LinearLayout dates=layout(true);
@@ -1750,5 +1835,5 @@ abstract class Screen extends Activity{
    }
   }
  }
- public void onBackPressed(){if(closingEntry)return;if(shotsPage)closeShots();else if(addStep>0)cancelEntry();else if(selecting){selecting=false;selected.clear();selCount=null;draw();}else if(tab==1&&!filter.isEmpty())home(1);else if(tab==3&&(editionPage||motionPage))home(3);else if(tab!=0||!query.isEmpty()||!filter.isEmpty()||!flow.equals("all"))home(0);else super.onBackPressed();}
+ public void onBackPressed(){if(closingEntry)return;if(shotsPage)closeShots();else if(addStep>0)cancelEntry();else if(selecting){selecting=false;selected.clear();selCount=null;draw();}else if(tab==1&&!filter.isEmpty())home(1);else if(tab==3&&(editionPage||motionPage))home(3);else if(tab!=0||!query.isEmpty()||!filter.isEmpty()||!flow.equals("out"))home(0);else super.onBackPressed();}
 }

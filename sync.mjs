@@ -1,8 +1,7 @@
-import {watchFile} from 'node:fs'
 import {receipt} from './desktop/receipt.mjs'
 import {createHash} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
-import {readFileSync as read,appendFileSync,unlinkSync,createReadStream,writeFileSync as write,statSync,existsSync,mkdirSync} from 'node:fs'
+import {readFileSync as read,appendFileSync,unlinkSync,writeFileSync as write,existsSync,mkdirSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {networkInterfaces} from 'node:os'
@@ -37,18 +36,6 @@ function ledger(cmd,input){
  return Array.isArray(out)&&cmd!=='list'?out:[out]
 }
 const add=input=>ledger('add',input)
-let release
-function latest(){
- if(!existsSync('Qingjian.apk'))return null
- const stamp=statSync('Qingjian.apk').mtimeMs
- if(release?.stamp!==stamp){
-  // 构建脚本总是先写 manifest 再打包，直接读 manifest 即可，避免在服务进程里再拉起子进程
-  const apk=read('Qingjian.apk')
-  const xml=read('mobile/AndroidManifest.xml','utf8')
-  release={stamp,version:Number(xml.match(/versionCode="(\d+)"/)[1]),name:xml.match(/versionName="([^"]+)"/)[1],sha256:createHash('sha256').update(apk).digest('hex')}
- }
- return release
-}
 function summary(){
  let rows=[]
  if(existsSync('账本.sqlite')){
@@ -60,12 +47,11 @@ function summary(){
  })
  }finally{db.close()}
  }
- return {rows,update:latest()}
+ return {rows}
 }
 function changes(start){
  if(!Number.isSafeInteger(start)||start<0)throw Error()
- const update=latest()
- if(!existsSync('账本.sqlite'))return {rows:[],update,next:0,more:false}
+ if(!existsSync('账本.sqlite'))return {rows:[],next:0,more:false}
  const db=new DatabaseSync('账本.sqlite',{readOnly:true})
  try{
  const events=db.prepare("SELECT h.rowid seq,i.id,i.removed,i.data FROM history h JOIN items i ON i.id=h.id WHERE h.rowid>? ORDER BY h.rowid LIMIT 33").all(start)
@@ -74,14 +60,9 @@ function changes(start){
  const {ref,...item}=JSON.parse(data)
  return {id,...item}
  })
- return {rows,update,next:events[Math.min(31,events.length-1)]?.seq??start,more:events.length>32}
+ return {rows,next:events[Math.min(31,events.length-1)]?.seq??start,more:events.length>32}
  }finally{db.close()}
 }
-const pending=new Set()
-watchFile('Qingjian.apk',{persistent:false,interval:2500},()=>{
- if(!pending.size)return
- try{const x=latest();if(x)for(const cb of pending)cb(x.version)}catch{}
-})
 const digest=x=>createHash('sha256').update(x).digest('hex')
 // 防火墙：Windows 默认 BlockInbound，没有放行规则时手机会连不上（“有时同步不上”的常见原因）
 const FIREWALL_RULE='QingjianSync28473'
@@ -92,7 +73,7 @@ if(process.argv.includes('--status')){
  console.log('port',PORT,'bind 0.0.0.0')
  console.log('hosts',ipList.join(' '))
  console.log('cert-bytes',cert.length,'token-bytes',token.length)
- const rel=latest();console.log('latest-apk',rel?rel.name+' r'+rel.version:'none')
+
  let rows=0
  if(existsSync('账本.sqlite'))try{rows=new DatabaseSync('账本.sqlite',{readOnly:true}).prepare('SELECT count(*) c FROM items WHERE removed=0').get().c}catch{}
  console.log('ledger-rows',rows)
@@ -116,7 +97,7 @@ function phoneAuth(auth){
  try{return JSON.parse(read(phoneFile)).hash===digest(auth.slice(7))}catch{return false}
 }
 function serve(req,res){
- if(traceUntil>Date.now()&&['/activate','/append','/changes','/edit','/watch','/apk'].includes(req.url)){
+ if(traceUntil>Date.now()&&['/activate','/append','/changes','/edit'].includes(req.url)){
   const ip=req.socket.remoteAddress
   record(req.url,'start',ip)
   res.once('close',()=>record(req.url,res.writableFinished?res.statusCode:'aborted',ip))
@@ -143,21 +124,7 @@ function serve(req,res){
   })
   return
  }
- if(req.method!=='POST'||!['/append','/summary','/receipt','/apk','/changes','/image','/watch','/edit'].includes(req.url)||(authHeader!=='Bearer '+token&&!phoneAuth(authHeader)))return end(403,{})
- if(req.url==='/watch'){
-  if(pending.size>=12)return end(429,{})
-  const version=Number(req.headers['x-installed'])
-  if(!Number.isSafeInteger(version))return end(400,{})
-  try{
-   const current=latest()?.version||0
-   if(current>version)return end(200,{version:current})
-  }catch(e){logErr(e);return end(503,{})}
-  const fn=n=>{if(!n||n>version){pending.delete(fn);end(200,{version:n})}}
-  const timer=setTimeout(()=>fn(0),50000)
-  pending.add(fn)
-  res.on('close',()=>{clearTimeout(timer);pending.delete(fn)})
-  return
- }
+ if(req.method!=='POST'||!['/append','/summary','/receipt','/changes','/image','/edit'].includes(req.url)||(authHeader!=='Bearer '+token&&!phoneAuth(authHeader)))return end(403,{})
  if(req.url==='/image'){
   const buf=[];let n=0
   req.on('data',part=>{n+=part.length;if(n>6000000)req.destroy();else buf.push(part)})
@@ -165,8 +132,6 @@ function serve(req,res){
   return
  }
  if(req.url==='/summary'){try{return end(200,summary())}catch(e){logErr(e);return end(503,{})}}
- if(req.url==='/apk'){
- try{const apk=statSync('Qingjian.apk');res.writeHead(200,{'Content-Type':'application/vnd.android.package-archive','Content-Length':apk.size});return createReadStream('Qingjian.apk').on('error',()=>res.destroy()).pipe(res)}catch{return end(404,{})}}
  let s='';req.setEncoding('utf8');req.on('data',chunk=>{s+=chunk;if(s.length>(req.url==='/receipt'?8600000:65536))req.destroy()})
  req.on('end',()=>{
  try{

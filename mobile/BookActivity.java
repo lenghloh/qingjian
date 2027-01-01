@@ -45,11 +45,12 @@ abstract class BookActivity extends Screen{
  }
  protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receiveIntent();}
  void settings(){
+  updateSection();
   // 通知自动记账（可选）
   boolean auth=getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(this,Listen.class));
   boolean active=db.prefs.getBoolean("active",false);
   boolean live=active&&auth&&db.prefs.getBoolean("live",false);
-  space(col,6);txt("支付通知",17);
+  space(col,16);txt("支付通知",17);
   LinearLayout nCard=layout(false);nCard.setPadding(dp(16),dp(15),dp(16),dp(15));nCard.setBackground(cardBg(20));elevate(nCard,1.5f);
   LinearLayout nh=layout(true);fill(nh,label("自动识别支付通知",16,INK,true));
   String nBadge=!active?"已暂停":!auth?"等待授权":live?"已连接":"等待连接";
@@ -70,8 +71,6 @@ abstract class BookActivity extends Screen{
   pressable(nBtn);nCard.addView(nBtn,size(-1,-2));
   PayReview.settings((Main)this,nCard);
   col.addView(nCard);
-
-  updateSection();
 
   space(col,16);txt("账单管理",17);
   LinearLayout card=layout(false);card.setBackground(cardBg(18));elevate(card,1.5f);
@@ -1021,7 +1020,7 @@ abstract class BookActivity extends Screen{
   if(n==0){say("没有勾选账目");return;}
   if(shotId!=null)ReceiptFiles.finish(db,shotId);
   if(shotsPage&&shotCount()>0){draw();}
-  else{shotsPage=false;addStep=0;filter="";query="";flow="all";limit=40;tab=0;draw();}
+  else{shotsPage=false;addStep=0;filter="";query="";flow="out";limit=40;tab=0;draw();}
   say("已记入 "+n+" 笔");
   if(n>0)autoSend();
  }
@@ -1035,7 +1034,7 @@ abstract class BookActivity extends Screen{
    String id=UUID.randomUUID().toString();
    JSONObject o=new JSONObject().put("date",fmt("yyyy-MM-dd",day.getTime())).put("time",fmt("HH:mm:ss",day.getTime())).put("merchant",note.isEmpty()?cat:note).put("category",cat).put("type",type).put("amount",amt).put("cents",cents).put("channel","手动记账").put("project","").put("note",note).put("ref",id);
    db.insertLocal(id,o);
-   addStep=0;addNoteText="";addAmount="0";if(tab!=CALENDAR)tab=0;filter="";query="";flow="all";limit=40;month=(Calendar)day.clone();
+   addStep=0;addNoteText="";addAmount="0";if(tab!=CALENDAR)tab=0;filter="";query="";flow=tab==CALENDAR?"all":"out";limit=40;month=(Calendar)day.clone();
    draw();say("已记下 "+cat+" "+money(cents));
    autoSend();
   }catch(Exception e){say("请输入大于 0 的金额");}

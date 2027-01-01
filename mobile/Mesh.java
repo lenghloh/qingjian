@@ -18,7 +18,7 @@ final class Mesh {
   if(ip.isEmpty()&&!route.equals("stop"))throw new IOException();
   String out=call(new String[]{db.ctx.getDir("mesh",0).getPath(),ip,host,pair.optString("token"),pair.optString("cert"),route,data});
   if(out==null||out.equals("ERR"))throw new IOException();
-  if(route.startsWith("/")&&!route.equals("/apk"))return new String(android.util.Base64.decode(out,0),"UTF-8");
+  if(route.startsWith("/"))return new String(android.util.Base64.decode(out,0),"UTF-8");
   return out;
  }
 }

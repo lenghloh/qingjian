@@ -122,7 +122,7 @@ func request(dir, ip, host, token, cert, route, data string) (result string) {
 	if e != nil || !netip.MustParsePrefix("100.64.0.0/10").Contains(addr) {
 		return "ERR"
 	}
-	if route != "/activate" && route != "/append" && route != "/summary" && route != "/apk" && route != "/receipt" && route != "/changes" && route != "/image" && route != "/edit" {
+	if route != "/activate" && route != "/append" && route != "/summary" && route != "/receipt" && route != "/changes" && route != "/image" && route != "/edit" {
 		return "ERR"
 	}
 	raw, e := base64.StdEncoding.DecodeString(cert)
@@ -163,18 +163,6 @@ func request(dir, ip, host, token, cert, route, data string) (result string) {
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		return "ERR"
-	}
-	if route == "/apk" {
-		f, e := os.Create(dir + "/update.apk")
-		if e != nil {
-			return "ERR"
-		}
-		n, e := io.Copy(f, io.LimitReader(resp.Body, 64<<20))
-		f.Close()
-		if e != nil || n >= 64<<20 || n != resp.ContentLength {
-			return "ERR"
-		}
-		return "OK"
 	}
 	b, e := io.ReadAll(io.LimitReader(resp.Body, 262144))
 	if e != nil {

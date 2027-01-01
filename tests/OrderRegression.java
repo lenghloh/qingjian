@@ -227,7 +227,7 @@ public class OrderRegression {
   assertTrue(ReleaseUpdates.allowed(new java.net.URL("https://release-assets.githubusercontent.com/test")));
   assertFalse(ReleaseUpdates.allowed(new java.net.URL("http://release-assets.githubusercontent.com/test")));
   assertFalse(ReleaseUpdates.allowed(new java.net.URL("https://release-assets.githubusercontent.com.example.com/test")));
-  assertNotEquals(ReleaseUpdates.apk(s.db),Inbox.apk(s.db));
+  assertEquals("release.apk",ReleaseUpdates.apk(s.db).getName());
   JSONObject file=new JSONObject().put("id",123).put("name","Qingjian.apk").put("digest","sha256:"+String.format("%064d",1));
   JSONObject release=new JSONObject().put("tag_name","v1.4").put("assets",new JSONArray().put(file));
   assertEquals(123,ReleaseUpdates.asset(release).getLong("id"));
@@ -280,21 +280,51 @@ public class OrderRegression {
   assertEquals(first,s.currentList.getFirstVisiblePosition());assertEquals(top,s.currentList.getChildAt(0).getTop());
   }finally{ShadowChoreographer.setPaused(false);}
  }
+ float defaultRadius(float t){return Screen.EntryPage.radiusFraction(t,.1f,.2f);}
+ @Test public void customTiming(){
+  for(int a=5;a<=90;a++)for(int c=5;c<=95-a;c++){
+   float prev=0;
+   for(int j=1;j<=100;j++){
+    float r=Screen.EntryPage.radiusFraction(j/100f,a/100f,c/100f);
+    assertTrue(r>prev&&r<=1);prev=r;
+   }
+  }
+  s.home(3);tap(text(s.page,"设置"));
+  ViewGroup card=(ViewGroup)find(s.page,SeekBar.class,null).getParent();
+  java.util.ArrayList<SeekBar> bars=new java.util.ArrayList<>();
+  for(int i=0;i<card.getChildCount();i++)if(card.getChildAt(i) instanceof SeekBar)bars.add((SeekBar)card.getChildAt(i));
+  assertEquals(4,bars.size());
+  bars.get(1).setProgress(15);bars.get(3).setProgress(25);
+  assertArrayEquals(new int[]{20,50,30},s.phaseSplit());
+  bars.get(2).setProgress(35);s.draw();
+  assertArrayEquals(new int[]{20,40,40},s.phaseSplit());
+  assertNotNull(text(s.page,"20%  ·  120 毫秒"));
+  motion(1);frames(300);
+  ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(10));
+  try{
+   assertTrue(text(s.page,"记一笔").performClick());
+   assertEquals(.2f,s.page.first,.001f);assertEquals(.4f,s.page.last,.001f);
+   frames(700);s.draw();frames(100);Screen.EntryPage recreated=s.page;
+   s.onBackPressed();assertEquals(.2f,recreated.first,.001f);assertEquals(.4f,recreated.last,.001f);
+   frames(700);
+  }finally{ShadowChoreographer.setPaused(false);}
+  tap(text(s.page,"恢复默认"));assertArrayEquals(new int[]{10,70,20},s.phaseSplit());
+ }
  @Test public void threePhaseRadius(){
-  assertEquals(0f,Screen.EntryPage.radiusFraction(0),0);
-  assertEquals(.15f,Screen.EntryPage.radiusFraction(.1f),.00001f);
-  assertEquals(.325f,Screen.EntryPage.radiusFraction(.45f),.00001f);
-  assertEquals(.5f,Screen.EntryPage.radiusFraction(.8f),.00001f);
-  assertEquals(1f,Screen.EntryPage.radiusFraction(1),0);
+  assertEquals(0f,defaultRadius(0),0);
+  assertEquals(.15f,defaultRadius(.1f),.00001f);
+  assertEquals(.325f,defaultRadius(.45f),.00001f);
+  assertEquals(.5f,defaultRadius(.8f),.00001f);
+  assertEquals(1f,defaultRadius(1),0);
   for(int i=1;i<=1000;i++)
-   assertTrue(Screen.EntryPage.radiusFraction(i/1000f)>Screen.EntryPage.radiusFraction((i-1)/1000f));
+   assertTrue(defaultRadius(i/1000f)>defaultRadius((i-1)/1000f));
  }
  @Test public void entryTimingPreview(){
   motion(1);s.home(3);frames(300);tap(text(s.page,"设置"));frames(300);
   assertEquals(600,s.entryMs());
   SeekBar first=find(s.page,SeekBar.class,null);
   first.setProgress(14);
-  assertNotNull(text(s.page,"起步 90  ·  缓慢展开 630  ·  铺满 180 毫秒"));
+  assertNotNull(text(s.page,"70%  ·  630 毫秒"));
   s.draw();frames(300);
   assertNotNull(text(s.page,"900 毫秒"));assertNotNull(text(s.page,"总时长"));
   ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(10));
@@ -496,19 +526,41 @@ public class OrderRegression {
    throw new AssertionError(path);
   }
  }
- @Test public void updateFailure()throws Exception{
+ @Test public void ignoreDesktopUpdate()throws Exception{
   Stub link=new Stub();link.update=true;
-  assertTrue(Sync.push(s.db,link));assertEquals(9,s.db.seq());assertTrue(link.downloadAttempted);
-  assertTrue(s.db.prefs.getBoolean("updateRetry",false));assertFalse(s.db.prefs.contains("update"));
-  s.home(3);assertNotNull(text(root(),"更新待重试"));
-  link.update=false;assertTrue(Sync.push(s.db,link));assertFalse(s.db.prefs.getBoolean("updateRetry",false));
+  assertTrue(Sync.push(s.db,link));assertEquals(9,s.db.seq());assertFalse(link.downloadAttempted);
+  assertFalse(s.db.prefs.contains("updateRetry"));assertFalse(s.db.prefs.contains("update"));
+  s.home(3);assertNull(text(s.page,"电脑推送更新"));assertNotNull(text(s.page,"GitHub 更新"));
+  assertTrue(s.col.indexOfChild(text(s.col,"软件更新"))<s.col.indexOfChild(text(s.col,"支付通知")));
+  link.update=false;assertTrue(Sync.push(s.db,link));
  }
- @Test public void meshDownload()throws Exception{
-  java.io.File tmp=new java.io.File(s.getDir("mesh",0),"update.apk");
-  java.nio.file.Files.write(tmp.toPath(),new byte[]{7,5});
-  java.nio.file.Files.write(Inbox.apk(s.db).toPath(),new byte[]{3});
-  Inbox.acceptMeshApk(s.db);
-  assertFalse(tmp.exists());assertArrayEquals(new byte[]{7,5},java.nio.file.Files.readAllBytes(Inbox.apk(s.db).toPath()));
+ void swipe(float dx,float dy){
+  View v=s.currentList;
+  long t=android.os.SystemClock.uptimeMillis();
+  for(int i=0;i<3;i++){
+   MotionEvent e=MotionEvent.obtain(t,t+50*i,i==0?0:i==1?2:1,v.getWidth()/2f+dx*i/2,v.getHeight()/2f+dy*i/2,0);
+   v.dispatchTouchEvent(e);e.recycle();
+  }
+  frames(300);
+ }
+ @Test public void periodSwipe(){
+  s.period=Screen.MONTHLY;s.statsIncome=true;s.home(1);frames(300);
+  swipe(-s.dp(90),0);assertEquals(Screen.YEARLY,s.period);assertTrue(s.statsIncome);
+  swipe(-s.dp(90),0);assertEquals(Screen.YEARLY,s.period);
+  swipe(s.dp(90),0);assertEquals(Screen.MONTHLY,s.period);
+  swipe(s.dp(90),s.dp(180));assertEquals(Screen.MONTHLY,s.period);
+  swipe(s.dp(25),0);assertEquals(Screen.MONTHLY,s.period);
+  swipe(s.dp(90),0);assertEquals(Screen.DAILY,s.period);
+  swipe(s.dp(90),0);assertEquals(Screen.DAILY,s.period);
+ }
+ @Test public void expenseDefault()throws Exception{
+  String date=s.fmt("yyyy-MM-dd",new java.util.Date());
+  sample("salary",date,"收入","工资",5000,"09:00");
+  sample("meal",date,"支出","餐饮",1500,"12:00");
+  assertEquals("out",s.flow);s.home(0);assertEquals(1,s.load().hits);assertEquals(5000,s.load().earn);
+  assertNotNull(text(s.col,"交易明细 · 支出"));
+  s.home(Screen.CALENDAR);assertEquals("all",s.flow);assertEquals(2,s.load().hits);
+  s.home(0);assertEquals("out",s.flow);
  }
  @Test public void partialRejection()throws Exception{
   Stub link=new Stub();
