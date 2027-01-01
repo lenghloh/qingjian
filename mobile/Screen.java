@@ -184,6 +184,16 @@ abstract class Screen extends Activity{
   final Path mask=new Path();
   float xRatio,yRatio,progress=1;
   EntryPage(Context context){super(context);setOrientation(VERTICAL);setClickable(true);}
+  // progress is elapsed time, so even an interrupted reveal retraces the same curve.
+  // The radius slope matches at both joins (0.5), with no pause at either boundary.
+  static float radiusFraction(float t){
+   if(t<=0)return 0;
+   if(t>=1)return 1;
+   if(t<.1f)return t*(2.5f-10f*t);
+   if(t<=.8f)return .15f+.5f*(t-.1f);
+   float u=(t-.8f)*5f;
+   return .5f+u*(.1f+u*(.95f-.55f*u));
+  }
   static float radius(float x,float y,int w,int h){
    return (float)Math.hypot(Math.max(x,w-x),Math.max(y,h-y));
   }
@@ -192,7 +202,7 @@ abstract class Screen extends Activity{
    if(progress<=0)return;
    int w=getWidth(),h=getHeight();
    float x=xRatio*w,y=yRatio*h;
-   mask.rewind();mask.addCircle(x,y,progress*radius(x,y,w,h),Path.Direction.CW);
+   mask.rewind();mask.addCircle(x,y,radiusFraction(progress)*radius(x,y,w,h),Path.Direction.CW);
    int save=canvas.save();canvas.clipPath(mask);
    super.draw(canvas);canvas.restoreToCount(save);
   }
@@ -204,39 +214,46 @@ abstract class Screen extends Activity{
  int returnPosition,returnOffset,returnScroll;
  ScrollView settingsScroll;
  static final int MIN_MS=200,STEP_MS=50,MAX_MS=1500;
- String entryKey(boolean open){return open?"entry.openMs":"entry.closeMs";}
- int entryMs(boolean open){
-  return Math.max(MIN_MS,Math.min(MAX_MS,db.prefs.getInt(entryKey(open),open?600:500)));
+ // Keep the existing opening duration when upgrading from separate controls.
+ static final String ENTRY_MS="entry.openMs";
+ int entryMs(){
+  return Math.max(MIN_MS,Math.min(MAX_MS,db.prefs.getInt(ENTRY_MS,600)));
  }
- void durationControl(LinearLayout card,boolean open){
-  String title=open?"展开":"收回";
+ String phaseTimes(int ms){
+  return "起步 "+ms/10+"  ·  缓慢展开 "+ms*7/10+"  ·  铺满 "+ms/5+" 毫秒";
+ }
+ void durationControl(LinearLayout card){
+  String title="总时长";
+  TextView phases=label(phaseTimes(entryMs()),13,SUB,false);
   LinearLayout row=layout(true);fill(row,label(title,16,INK,true));
-  TextView value=num(chip(entryMs(open)+" 毫秒",null));row.addView(value);card.addView(row);
+  TextView value=num(chip(entryMs()+" 毫秒",null));row.addView(value);card.addView(row);
   SeekBar slider=new SeekBar(this);
-  slider.setMax((MAX_MS-MIN_MS)/STEP_MS);slider.setProgress((entryMs(open)-MIN_MS)/STEP_MS);
+  slider.setMax((MAX_MS-MIN_MS)/STEP_MS);slider.setProgress((entryMs()-MIN_MS)/STEP_MS);
   android.content.res.ColorStateList tint=android.content.res.ColorStateList.valueOf(GREEN);
   slider.setThumbTintList(tint);slider.setProgressTintList(tint);
-  slider.setContentDescription(title+"时长，"+value.getText());
+  slider.setContentDescription(title+"，"+value.getText());
   slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
    boolean tracking;
-   void save(){db.prefs.edit().putInt(entryKey(open),MIN_MS+slider.getProgress()*STEP_MS).apply();}
+   void save(){db.prefs.edit().putInt(ENTRY_MS,MIN_MS+slider.getProgress()*STEP_MS).apply();}
    public void onStartTrackingTouch(SeekBar b){tracking=true;}
    public void onStopTrackingTouch(SeekBar b){tracking=false;save();}
    public void onProgressChanged(SeekBar b,int progress,boolean user){
-    value.setText((MIN_MS+progress*STEP_MS)+" 毫秒");
-    b.setContentDescription(title+"时长，"+value.getText());
+    int ms=MIN_MS+progress*STEP_MS;
+    value.setText(ms+" 毫秒");phases.setText(phaseTimes(ms));
+    b.setContentDescription(title+"，"+value.getText());
     if(!tracking)save();
    }
   });
   card.addView(slider,size(-1,dp(48)));
+  card.addView(phases);space(card,10);
  }
  void motionSettings(LinearLayout root){
   LinearLayout card=layout(false);card.setBackground(cardBg(22));card.setPadding(pad,pad,pad,dp(8));
   LinearLayout row=layout(true);fill(row,label("动画时长",18,INK,true));
   row.addView(chip("恢复默认",v->{
-   db.prefs.edit().remove(entryKey(true)).remove(entryKey(false)).apply();draw();
+   db.prefs.edit().remove(ENTRY_MS).remove("entry.closeMs").apply();draw();
   }));
-  card.addView(row);space(card,16);durationControl(card,true);space(card,6);durationControl(card,false);
+  card.addView(row);space(card,16);durationControl(card);
   col.addView(card);space(col,16);
   txt("记一笔预览",17);
   txt(animEnabled()?"点下方「记一笔」看展开效果，再点「取消」看收回效果。调整会自动保存，预览不会记账。":"系统动画已关闭，切换页面时会跳过动画。",14);
@@ -296,8 +313,8 @@ abstract class Screen extends Activity{
    closingEntry=direction<0;
    ValueAnimator anim=ValueAnimator.ofFloat(initial,direction>0?1f:0f);
    reveal=anim;
-   anim.setDuration(direction>0?entryMs(true):Math.max(80,Math.round(entryMs(false)*initial)));
-   anim.setInterpolator(direction>0?new PathInterpolator(.32f,0f,.38f,1f):new PathInterpolator(.62f,0f,.68f,1f));
+   anim.setDuration(direction>0?entryMs():Math.max(1,Math.round(entryMs()*initial)));
+   anim.setInterpolator(new LinearInterpolator());
    anim.addUpdateListener(v->{surface.progress=(Float)v.getAnimatedValue();surface.invalidate();});
    anim.addListener(new AnimatorListenerAdapter(){
     @Override public void onAnimationEnd(Animator a){

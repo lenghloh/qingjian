@@ -280,28 +280,36 @@ public class OrderRegression {
   assertEquals(first,s.currentList.getFirstVisiblePosition());assertEquals(top,s.currentList.getChildAt(0).getTop());
   }finally{ShadowChoreographer.setPaused(false);}
  }
+ @Test public void threePhaseRadius(){
+  assertEquals(0f,Screen.EntryPage.radiusFraction(0),0);
+  assertEquals(.15f,Screen.EntryPage.radiusFraction(.1f),.00001f);
+  assertEquals(.325f,Screen.EntryPage.radiusFraction(.45f),.00001f);
+  assertEquals(.5f,Screen.EntryPage.radiusFraction(.8f),.00001f);
+  assertEquals(1f,Screen.EntryPage.radiusFraction(1),0);
+  for(int i=1;i<=1000;i++)
+   assertTrue(Screen.EntryPage.radiusFraction(i/1000f)>Screen.EntryPage.radiusFraction((i-1)/1000f));
+ }
  @Test public void entryTimingPreview(){
   motion(1);s.home(3);frames(300);tap(text(s.page,"设置"));frames(300);
-  assertEquals(600,s.entryMs(true));assertEquals(500,s.entryMs(false));
+  assertEquals(600,s.entryMs());
   SeekBar first=find(s.page,SeekBar.class,null);
   first.setProgress(14);
-  ViewGroup card=(ViewGroup)first.getParent();
-  ((SeekBar)card.getChildAt(card.getChildCount()-1)).setProgress(10);
+  assertNotNull(text(s.page,"起步 90  ·  缓慢展开 630  ·  铺满 180 毫秒"));
   s.draw();frames(300);
-  assertNotNull(text(s.page,"900 毫秒"));assertNotNull(text(s.page,"700 毫秒"));
+  assertNotNull(text(s.page,"900 毫秒"));assertNotNull(text(s.page,"总时长"));
   ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(10));
   try{
    assertTrue(text(s.page,"记一笔").performClick());assertEquals(900,s.reveal.getDuration());
    frames(650);assertTrue(s.page.progress>0&&s.page.progress<1);frames(350);
    assertNotNull(text(s.page,"仅预览"));assertNull(text(s.page,"管理"));assertNull(text(s.page,"记下这笔"));
-   assertTrue(text(s.page,"取消").performClick());assertEquals(700,s.reveal.getDuration());
-   frames(800);assertEquals(0,s.addStep);assertNull(s.reveal);assertNotNull(text(s.page,"动画时长"));
+   assertTrue(text(s.page,"取消").performClick());assertEquals(900,s.reveal.getDuration());
+   frames(1000);assertEquals(0,s.addStep);assertNull(s.reveal);assertNotNull(text(s.page,"动画时长"));
    s.onBackPressed();frames(300);assertFalse(s.motionPage);
    assertTrue(((View)text(s.page,"记一笔").getParent()).performClick());
    assertEquals(900,s.reveal.getDuration());frames(1000);assertNotNull(text(s.page,"管理"));
-   s.onBackPressed();assertEquals(700,s.reveal.getDuration());frames(800);
+   s.onBackPressed();assertEquals(900,s.reveal.getDuration());frames(1000);
    tap(text(s.page,"设置"));tap(text(s.page,"恢复默认"));
-   assertEquals(600,s.entryMs(true));assertEquals(500,s.entryMs(false));
+   assertEquals(600,s.entryMs());
   }finally{ShadowChoreographer.setPaused(false);}
  }
  @Test public void circularBackAndReducedMotion(){
