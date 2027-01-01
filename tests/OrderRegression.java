@@ -310,10 +310,45 @@ public class OrderRegression {
   }finally{ShadowChoreographer.setPaused(false);}
   tap(text(s.page,"恢复默认"));assertArrayEquals(new int[]{10,70,20},s.phaseSplit());
  }
+ void entryTouch(View button,int action,float x){
+  int[] loc=new int[2];button.getLocationOnScreen(loc);
+  long now=android.os.SystemClock.uptimeMillis();
+  MotionEvent event=MotionEvent.obtain(now,now,action,loc[0]+button.getWidth()*x,loc[1]+button.getHeight()*.5f,0);
+  event.offsetLocation(-loc[0],-loc[1]);
+  assertTrue(button.dispatchTouchEvent(event));event.recycle();
+ }
+ @Test public void entryDownHoldReleaseAndCancel(){
+  motion(1);s.home(0);frames(300);
+  ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(10));
+  try{
+   Screen.EntryPage base=s.page;
+   View button=(View)text(base,"记一笔").getParent();
+   entryTouch(button,MotionEvent.ACTION_DOWN,.3f);frames(800);
+   assertSame(base,s.page);assertEquals(0,s.addStep);assertEquals(.1f,base.held,.001f);
+   float x=base.xRatio,y=base.yRatio;
+   entryTouch(button,MotionEvent.ACTION_UP,.55f);
+   assertEquals(1,s.addStep);assertEquals(.1f,s.page.progress,.001f);
+   assertEquals(x,s.page.xRatio,.001f);assertEquals(y,s.page.yRatio,.001f);
+   assertEquals(540,s.reveal.getDuration());frames(650);
+   s.cancelEntry();frames(700);
+   button=(View)text(s.page,"记一笔").getParent();
+   entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(100);
+   entryTouch(button,MotionEvent.ACTION_MOVE,1.2f);entryTouch(button,MotionEvent.ACTION_UP,.5f);frames(200);
+   assertEquals(0,s.addStep);assertNull(s.heldButton);assertEquals(0f,s.page.held,0);
+   s.home(3);frames(300);tap(text(s.page,"设置"));frames(300);
+   button=text(s.page,"记一笔");
+   entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(40);entryTouch(button,MotionEvent.ACTION_CANCEL,.5f);
+   frames(200);assertNull(s.pressAnimator);assertEquals(0f,s.page.held,0);
+   entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(40);float partial=s.page.held;
+   assertTrue(partial>0&&partial<.1f);
+   entryTouch(button,MotionEvent.ACTION_UP,.5f);assertEquals(partial,s.page.progress,.001f);
+   frames(650);assertNotNull(text(s.page,"仅预览"));
+  }finally{ShadowChoreographer.setPaused(false);}
+ }
  @Test public void threePhaseRadius(){
   assertEquals(0f,defaultRadius(0),0);
-  assertEquals(.15f,defaultRadius(.1f),.00001f);
-  assertEquals(.325f,defaultRadius(.45f),.00001f);
+  assertEquals(.065f,defaultRadius(.1f),.00001f);
+  assertEquals(.2825f,defaultRadius(.45f),.00001f);
   assertEquals(.5f,defaultRadius(.8f),.00001f);
   assertEquals(1f,defaultRadius(1),0);
   for(int i=1;i<=1000;i++)

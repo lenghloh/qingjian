@@ -81,14 +81,9 @@ abstract class Screen extends Activity{
   v.setElevation(dp(dpVal));
   if(Build.VERSION.SDK_INT>=28){v.setOutlineAmbientShadowColor(0x16122b27);v.setOutlineSpotShadowColor(0x22122b27);}
  }
- void pressable(View v){pressable(v,null);}
- void pressable(View v,PointF press){
+ void pressable(View v){
   v.setOnTouchListener((view,ev)->{
    int act=ev.getActionMasked();
-   if(press!=null){
-    if(act==MotionEvent.ACTION_DOWN)press.set(ev.getRawX(),ev.getRawY());
-    else if(act==MotionEvent.ACTION_CANCEL)press.set(-1,-1);
-   }
    if(!animEnabled())return false;
    if(act==MotionEvent.ACTION_DOWN){
     view.animate().cancel();
@@ -185,20 +180,31 @@ abstract class Screen extends Activity{
   float xRatio,yRatio,progress=1;
   EntryPage(Context context){super(context);setOrientation(VERTICAL);setClickable(true);}
   // progress is elapsed time, so even an interrupted reveal retraces the same curve.
-  float first=.1f,last=.2f;
+  static final float SMALL=.065f;
+  final Paint spot=new Paint(Paint.ANTI_ALIAS_FLAG);
+  float first=.1f,last=.2f,held;
+  void drawSpot(Canvas canvas,float x,float y,float r,float opacity){
+   if(r<=0||opacity<=0)return;
+   spot.setStyle(Paint.Style.FILL);spot.setColor(GREEN);spot.setAlpha(Math.round(255*opacity));
+   canvas.drawCircle(x,y,r,spot);
+   float arm=Math.min(r*.42f,getResources().getDisplayMetrics().density*10);
+   spot.setColor(WHITE);spot.setAlpha(Math.round(255*opacity));
+   spot.setStrokeCap(Paint.Cap.ROUND);spot.setStrokeWidth(arm*.2f);
+   canvas.drawLine(x-arm,y,x+arm,y,spot);canvas.drawLine(x,y-arm,x,y+arm,spot);
+  }
   // Match the slopes at both boundaries, even when a phase is very short.
   static float radiusFraction(float t,float first,float last){
    if(t<=0)return 0;
    if(t>=1)return 1;
    float middle=1-first-last;
-   float slope=Math.min(.35f/middle,Math.min(.15f/first,.5f/last));
+   float slope=Math.min((.5f-SMALL)/middle,Math.min(SMALL/first,.5f/last));
    if(t<first){
     float u=t/first;
-    return slope*t+(.15f-slope*first)*u*(2-u);
+    return slope*t+(SMALL-slope*first)*u*(2-u);
    }
    if(t<=1-last){
     float u=(t-first)/middle;
-    return .15f+slope*(t-first)+(.35f-slope*middle)*u*u*(3-2*u);
+    return SMALL+slope*(t-first)+(.5f-SMALL-slope*middle)*u*u*(3-2*u);
    }
    float u=(t-(1-last))/last;
    float start=slope*last;
@@ -208,13 +214,18 @@ abstract class Screen extends Activity{
    return (float)Math.hypot(Math.max(x,w-x),Math.max(y,h-y));
   }
   @Override public void draw(Canvas canvas){
-   if(progress>=1){super.draw(canvas);return;}
+   if(progress>=1&&held<=0){super.draw(canvas);return;}
    if(progress<=0)return;
    int w=getWidth(),h=getHeight();
    float x=xRatio*w,y=yRatio*h;
-   mask.rewind();mask.addCircle(x,y,radiusFraction(progress,first,last)*radius(x,y,w,h),Path.Direction.CW);
+   float t=held>0?held:progress;
+   float fraction=radiusFraction(t,first,last),r=fraction*radius(x,y,w,h);
+   if(held>0){super.draw(canvas);drawSpot(canvas,x,y,r,1);return;}
+   mask.rewind();mask.addCircle(x,y,r,Path.Direction.CW);
    int save=canvas.save();canvas.clipPath(mask);
-   super.draw(canvas);canvas.restoreToCount(save);
+   if(t>first)super.draw(canvas);
+   drawSpot(canvas,x,y,r,Math.min(1f,1f-(fraction-SMALL)/.09f));
+   canvas.restoreToCount(save);
   }
  }
  EntryPage page;
@@ -302,16 +313,62 @@ abstract class Screen extends Activity{
   card.addView(row);space(card,16);new MotionControls(card);
   col.addView(card);space(col,16);
   txt("记一笔预览",17);
-  txt(animEnabled()?"点下方「记一笔」看展开效果，再点「取消」看收回效果。调整会自动保存，预览不会记账。":"系统动画已关闭，切换页面时会跳过动画。",14);
+  txt(animEnabled()?"按住「记一笔」看小圆，松手继续展开，滑出按钮则取消。预览不会记账。":"系统动画已关闭，切换页面时会跳过动画。",14);
   motionAction(root,false);
  }
  void motionAction(LinearLayout root,boolean cancel){
   LinearLayout bar=layout(true);bar.setGravity(Gravity.CENTER);bar.setPadding(pad,dp(10),pad,dp(10));bar.setBackgroundColor(WHITE);
   TextView action=label(cancel?"取消":"记一笔",16,cancel?GREEN:WHITE,true);
   action.setGravity(Gravity.CENTER);action.setBackground(pressFillBg(cancel?MINT:GREEN,0x22ffffff,18));
-  PointF press=new PointF(-1,-1);
-  action.setOnClickListener(v->{if(cancel)cancelEntry();else openEntry(v,press);});
-  pressable(action,press);bar.addView(action,size(dp(152),dp(52)));root.addView(bar,size(-1,-2));
+  if(cancel){action.setOnClickListener(v->cancelEntry());pressable(action);}
+  else bindEntry(action);
+  bar.addView(action,size(dp(152),dp(52)));root.addView(bar,size(-1,-2));
+ }
+ // Draw the initial circle on the existing page. No form is created until release.
+ ValueAnimator pressAnimator;
+ View heldButton;
+ final PointF touchOrigin=new PointF(-1,-1);
+ void stopPress(boolean retract){
+  heldButton=null;touchOrigin.set(-1,-1);
+  if(pressAnimator!=null){pressAnimator.cancel();pressAnimator=null;}
+  EntryPage base=page;
+  if(base==null||base.held<=0)return;
+  if(!retract||!animEnabled()){base.held=0;base.invalidate();return;}
+  animatePress(base,0,Math.min(140,Math.round(entryMs()*base.held)));
+ }
+ void animatePress(EntryPage base,float target,int ms){
+  ValueAnimator a=ValueAnimator.ofFloat(base.held,target);
+  pressAnimator=a;a.setDuration(Math.max(1,ms));a.setInterpolator(new LinearInterpolator());
+  a.addUpdateListener(v->{base.held=(Float)v.getAnimatedValue();base.invalidate();});
+  a.addListener(new AnimatorListenerAdapter(){
+   @Override public void onAnimationEnd(Animator v){if(pressAnimator==v)pressAnimator=null;}
+  });
+  a.start();
+ }
+ @Override protected void onPause(){stopPress(false);super.onPause();}
+ void bindEntry(View button){
+  button.setOnClickListener(v->openEntry(v,touchOrigin));
+  button.setOnTouchListener((v,e)->{
+   int action=e.getActionMasked();
+   if(action==MotionEvent.ACTION_DOWN){
+    stopPress(false);
+    if(addStep!=0||closingEntry)return true;
+    heldButton=v;touchOrigin.set(e.getRawX(),e.getRawY());
+    if(animEnabled()){
+     int[] pos=new int[2];page.getLocationOnScreen(pos);
+     page.xRatio=(touchOrigin.x-pos[0])/Math.max(1,page.getWidth());
+     page.yRatio=(touchOrigin.y-pos[1])/Math.max(1,page.getHeight());
+     int[] split=phaseSplit();page.first=split[0]/100f;page.last=split[2]/100f;
+     animatePress(page,page.first,Math.round(entryMs()*page.first));
+    }
+   }else if(heldButton==v){
+    if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||
+       e.getX()<0||e.getX()>=v.getWidth()||e.getY()<0||e.getY()>=v.getHeight()){
+     stopPress(true);
+    }else if(action==MotionEvent.ACTION_UP)v.performClick();
+   }
+   return true;
+  });
  }
  void openEntry(View button,PointF press){
   if(addStep!=0||closingEntry)return;
@@ -342,7 +399,8 @@ abstract class Screen extends Activity{
  void draw(){drawPage(0);}
  void drawPage(int direction){
   EntryPage previous=page;
-  float initial=direction<0&&previous!=null?previous.progress:0;
+  float initial=previous==null?0:direction<0?previous.progress:direction>0?previous.held:0;
+  stopPress(false);
   if(reveal!=null)reveal.cancel();
   if(addStep==0&&!shotsPage)fromNav=false;
   boolean animate=direction!=0&&animEnabled()&&previous!=null&&previous.isAttachedToWindow()
@@ -361,7 +419,7 @@ abstract class Screen extends Activity{
    closingEntry=direction<0;
    ValueAnimator anim=ValueAnimator.ofFloat(initial,direction>0?1f:0f);
    reveal=anim;
-   anim.setDuration(direction>0?entryMs():Math.max(1,Math.round(entryMs()*initial)));
+   anim.setDuration(Math.max(1,Math.round(entryMs()*(direction>0?1-initial:initial))));
    anim.setInterpolator(new LinearInterpolator());
    anim.addUpdateListener(v->{surface.progress=(Float)v.getAnimatedValue();surface.invalidate();});
    anim.addListener(new AnimatorListenerAdapter(){
@@ -468,9 +526,7 @@ abstract class Screen extends Activity{
     slot.addView(pill,size(dp(48),dp(30)));space(slot,3);
     TextView tag=label("记一笔",11,GREEN,true);tag.setGravity(Gravity.CENTER);slot.addView(tag);
     slot.setContentDescription("记一笔");
-    PointF press=new PointF(-1,-1);
-    slot.setOnClickListener(v->openEntry(v,press));
-    pressable(slot,press);fill(nav,slot);continue;
+    bindEntry(slot);fill(nav,slot);continue;
    }
    boolean active=tab==k;int color=active?GREEN:MUTED;
    LinearLayout slot=layout(false);slot.setGravity(Gravity.CENTER);slot.setMinimumHeight(dp(52));
