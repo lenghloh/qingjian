@@ -254,6 +254,47 @@ public class OrderRegression {
   Shadows.shadowOf(Looper.getMainLooper()).idleFor(ms,java.util.concurrent.TimeUnit.MILLISECONDS);
  }
  View root(){return s.getWindow().getDecorView();}
+ @Test public void circularEntryAndCancel()throws Exception{
+  motion(1);
+  String date=s.fmt("yyyy-MM-dd",new java.util.Date());
+  for(int k=0;k<30;k++)sample("scroll"+k,date,"支出","交通",100,"12:00");
+  s.home(0);frames(300);
+  s.currentList.setSelectionFromTop(7,-22);frames(120);
+  int first=s.currentList.getFirstVisiblePosition(),top=s.currentList.getChildAt(0).getTop();
+  assertTrue(first>0);
+  Screen.EntryPage original=s.page;
+  View slot=(View)text(s.page,"记一笔").getParent();
+  int[] loc=new int[2];original.getLocationOnScreen(loc);
+  float x=original.getWidth()*.47f,y=original.getHeight()*.93f;
+  ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(10));
+  try{
+  s.openEntry(slot,new android.graphics.PointF(loc[0]+x,loc[1]+y));
+  Screen.EntryPage entry=s.page;
+  assertEquals(.47f,entry.xRatio,.001f);assertEquals(.93f,entry.yRatio,.001f);
+  assertTrue(Screen.EntryPage.radius(x,y,original.getWidth(),original.getHeight())>=Math.hypot(original.getWidth()-x,y)-.01);
+  frames(120);assertTrue(entry.progress>0&&entry.progress<1);assertNotNull(original.getParent());
+  frames(400);assertNull(original.getParent());assertEquals(1f,entry.progress,0);
+  assertTrue(text(s.page,"取消").performClick());frames(90);assertTrue(s.closingEntry);assertTrue(entry.progress<1);
+  assertEquals(.47f,entry.xRatio,.001f);assertEquals(.93f,entry.yRatio,.001f);
+  frames(400);assertNull(entry.getParent());assertNull(s.reveal);assertFalse(s.closingEntry);
+  assertEquals(first,s.currentList.getFirstVisiblePosition());assertEquals(top,s.currentList.getChildAt(0).getTop());
+  }finally{ShadowChoreographer.setPaused(false);}
+ }
+ @Test public void circularBackAndReducedMotion(){
+  motion(1);s.home(3);frames(300);
+  ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(10));
+  try{
+  assertTrue(((View)text(s.page,"记一笔").getParent()).performClick());frames(100);float partial=s.page.progress;
+  assertTrue(partial>0&&partial<1);
+  Screen.EntryPage entry=s.page;s.onBackPressed();assertEquals(partial,entry.progress,.01f);
+  frames(500);assertEquals(3,s.tab);assertEquals(0,s.addStep);
+  assertNull(s.reveal);assertEquals(1,((ViewGroup)s.page.getParent()).getChildCount());
+  }finally{ShadowChoreographer.setPaused(false);}
+  try{
+   motion(0);tap((View)text(s.page,"记一笔").getParent());assertNull(s.reveal);
+   tap(text(s.page,"取消"));assertNull(s.reveal);assertEquals(0,s.addStep);
+  }finally{motion(1);}
+ }
  Dialog dialog(){return ShadowDialog.getLatestDialog();}
  void tap(View v){assertNotNull(v);assertTrue(v.performClick());waitMs(100);}
  TextView text(View v,String title){return find(v,TextView.class,title);}
