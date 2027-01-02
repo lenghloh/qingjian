@@ -1850,6 +1850,7 @@ public class OrderRegression {
    @Override String request(String url,java.io.File file)throws java.io.IOException{
     assertNull(file);
     if(url.equals(ReleaseUpdates.API+"latest"))throw new java.net.SocketTimeoutException();
+    if(url.equals(ReleaseUpdates.DIRECT+"latest.json"))throw new java.net.UnknownHostException();
     if(url.equals(ReleaseUpdates.WEB+"latest"))return "1.3.49";
     assertEquals(ReleaseUpdates.WEB+"download/v1.3.49/SHA256SUMS.txt",url);
     calls[0]++;return hash+"  Qingjian.apk\r\n";
@@ -1889,6 +1890,7 @@ public class OrderRegression {
      java.nio.file.Files.write(out.toPath(),new byte[]{1,2,3,4});
      throw new java.io.EOFException();
     }
+    if(url.startsWith(ReleaseUpdates.DIRECT))throw new java.net.SocketTimeoutException();
     assertEquals(ReleaseUpdates.API+"assets/33",url);
     java.nio.file.Files.write(out.toPath(),new byte[]{7,8});
     return "";
@@ -1939,5 +1941,112 @@ public class OrderRegression {
   try{ReleaseUpdates.check(s.db,down);fail();}catch(ReleaseUpdates.Problem expected){
    assertTrue(expected.getMessage(),expected.getMessage().contains("查询版本")&&expected.getMessage().contains("解析"));
   }
+ }
+
+ @Test public void staticUpdatesWithoutGitHub()throws Exception{
+  String hash=String.format(java.util.Locale.US,"%064d",98);
+  String manifest=new JSONObject().put("name","1.3.50").put("sha256",hash).put("size",2)
+    .put("url","https://example.invalid/wrong.apk").toString();
+  int[] calls={0};
+  ReleaseUpdates.Source src=new ReleaseUpdates.Source(){
+   @Override String request(String address,java.io.File out)throws java.io.IOException{
+    calls[0]++;
+    if(address.equals(ReleaseUpdates.API+"latest"))throw new ReleaseUpdates.Status(429);
+    if(address.equals(ReleaseUpdates.DIRECT+"latest.json")){assertNull(out);return manifest;}
+    assertEquals(ReleaseUpdates.DIRECT+"v1.3.50/Qingjian.apk",address);
+    java.nio.file.Files.write(out.toPath(),new byte[]{2,3});return "";
+   }
+  };
+  JSONObject info=src.latest("1.3.49");
+  assertTrue(info.getBoolean("direct"));assertFalse(info.has("url"));
+  assertEquals(hash,info.getString("sha256"));assertEquals("1.3.50",info.getString("name"));
+  java.io.File file=new java.io.File(s.getCacheDir(),"mirror.apk");
+  src.download(info,file);assertEquals(3,calls[0]);assertEquals(2,file.length());
+ }
+ @Test public void staticDownloadPinsGitHubVersion()throws Exception{
+  String hash=String.format(java.util.Locale.US,"%064d",42);
+  JSONObject info=new JSONObject().put("name","1.3.50").put("id",17).put("sha256",hash).put("size",3);
+  java.io.File file=new java.io.File(s.getCacheDir(),"mirror.apk");
+  ReleaseUpdates.Source src=new ReleaseUpdates.Source(){
+   @Override String request(String address,java.io.File out)throws java.io.IOException{
+    if(address.equals(ReleaseUpdates.WEB+"download/v1.3.50/Qingjian.apk")){
+     java.nio.file.Files.write(out.toPath(),new byte[]{4});return "";
+    }
+    assertEquals(ReleaseUpdates.DIRECT+"v1.3.50/Qingjian.apk",address);
+    java.nio.file.Files.write(out.toPath(),new byte[]{1,2,3});return "";
+   }
+  };
+  src.download(info,file);
+  assertArrayEquals(new byte[]{1,2,3},java.nio.file.Files.readAllBytes(file.toPath()));
+  assertEquals(hash,info.getString("sha256"));
+ }
+ @Test public void staticManifestGuardrails()throws Exception{
+  String hash=String.format(java.util.Locale.US,"%064d",1);
+  JSONObject valid=new JSONObject().put("name","1.3.50").put("sha256",hash).put("size",5);
+  for(JSONObject invalid:new JSONObject[]{new JSONObject(valid.toString()).put("name","../1.0"),
+     new JSONObject(valid.toString()).put("sha256",""),new JSONObject(valid.toString()).put("size",0),
+     new JSONObject(valid.toString()).put("size",70L<<20)}){
+   try{ReleaseUpdates.directInfo(invalid.toString());fail();}catch(ReleaseUpdates.Problem expected){}
+  }
+  ReleaseUpdates.panel(s);frames(150);tap(text(sheetView(),"打开备用下载站"));
+  assertEquals(ReleaseUpdates.DIRECT,Shadows.shadowOf(s).getNextStartedActivity().getDataString());
+  dialog().dismiss();
+ }
+
+ @Test public void directRangeRetry()throws Exception{
+  byte[] original=new byte[403];
+  for(int i=0;i<original.length;i++)original[i]=(byte)i;
+  java.util.Set<String> requests=java.util.concurrent.ConcurrentHashMap.newKeySet();
+  boolean[] bad={false};
+  ReleaseUpdates.Source src=new ReleaseUpdates.Source(){
+   @Override javax.net.ssl.HttpsURLConnection open(java.net.URL url){
+    return new javax.net.ssl.HttpsURLConnection(url){
+     int first,last;
+     public int getResponseCode(){
+      assertFalse(getInstanceFollowRedirects());
+      String value=getRequestProperty("Range");requests.add(value);
+      String[] parts=value.substring(6).split("-");
+      first=Integer.parseInt(parts[0]);last=Integer.parseInt(parts[1]);return 206;
+     }
+     public String getHeaderField(String key){
+      assertEquals("Content-Range",key);
+      return "bytes "+first+"-"+last+"/"+(bad[0]?402:403);
+     }
+     public java.io.InputStream getInputStream(){
+      int limit=first==0?19:last+1;
+      return new java.io.ByteArrayInputStream(original,first,limit-first);
+     }
+     public String getCipherSuite(){return "";}
+     public java.security.cert.Certificate[] getLocalCertificates(){return null;}
+     public java.security.cert.Certificate[] getServerCertificates(){return null;}
+     public void disconnect(){}
+     public void connect(){}
+     public boolean usingProxy(){return false;}
+    };
+   }
+  };
+  java.io.File file=new java.io.File(s.getCacheDir(),"parts.apk");
+  String url=ReleaseUpdates.DIRECT+"v1.3.50/Qingjian.apk";
+  src.parallel(url,file,original.length);
+  assertArrayEquals(original,java.nio.file.Files.readAllBytes(file.toPath()));
+  assertTrue(requests.contains("bytes=19-99"));assertEquals(5,requests.size());
+  bad[0]=true;
+  try{src.parallel(url,file,original.length);fail();}catch(ReleaseUpdates.Problem expected){}
+ }
+ @Test public void directRangeUnsupported()throws Exception{
+  int size=4*1024*1024;
+  ReleaseUpdates.Source src=new ReleaseUpdates.Source(){
+   @Override void parallel(String address,java.io.File target,long length)throws java.io.IOException{
+    throw new NoRanges();
+   }
+   @Override String request(String address,java.io.File target)throws java.io.IOException{
+    assertEquals(ReleaseUpdates.DIRECT+"v1.3.50/Qingjian.apk",address);
+    try(java.io.RandomAccessFile out=new java.io.RandomAccessFile(target,"rw")){out.setLength(size);}
+    return "";
+   }
+  };
+  java.io.File file=new java.io.File(s.getCacheDir(),"single.apk");
+  src.download(new JSONObject().put("name","1.3.50").put("size",size).put("direct",true),file);
+  assertEquals(size,file.length());
  }
 }

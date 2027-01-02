@@ -14,6 +14,7 @@ import java.io.*;
 import java.net.URL;
 import java.nio.file.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.*;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 
@@ -43,6 +44,7 @@ public final class ReleaseUpdates extends JobService {
    &&("release-assets.githubusercontent.com".equals(host)||"objects.githubusercontent.com".equals(host)
      ||"github-releases.githubusercontent.com".equals(host));
  }
+ static final String DIRECT="https://lenghloh.github.io/qingjian/";
  static final String WEB="https://github.com/lenghloh/qingjian/releases/";
  static final String VERSION="\\d{1,6}(\\.\\d{1,6}){1,3}";
  static final long RETRY=3600000L;
@@ -56,11 +58,11 @@ public final class ReleaseUpdates extends JobService {
   if(e instanceof Status){
    int code=((Status)e).code;
    reason=code==403||code==429?"GitHub 暂时限制访问，请稍后重试":"GitHub 返回 "+code+"，请稍后重试";
-  }else if(e instanceof java.net.UnknownHostException)reason="无法解析 GitHub 地址，请切换网络重试";
-  else if(e instanceof java.net.SocketTimeoutException)reason="连接 GitHub 超时，请切换网络重试";
-  else if(e instanceof javax.net.ssl.SSLException)reason="GitHub 安全连接失败，请检查系统时间和网络";
+  }else if(e instanceof java.net.UnknownHostException)reason="无法解析更新地址，请切换网络重试";
+  else if(e instanceof java.net.SocketTimeoutException)reason="连接更新服务超时，请切换网络重试";
+  else if(e instanceof javax.net.ssl.SSLException)reason="更新服务安全连接失败，请检查系统时间和网络";
   else if(e instanceof JSONException)reason="GitHub 返回的版本信息无法解析";
-  else if(e instanceof IOException)reason="无法连接 GitHub 或连接中断，请切换网络重试";
+  else if(e instanceof IOException)reason="更新服务连接中断，请切换网络重试";
   else reason="操作失败，请稍后重试";
   return stage+" · "+reason;
  }
@@ -75,18 +77,28 @@ public final class ReleaseUpdates extends JobService {
    throw new Problem("正式版地址异常，已停止更新");
   return dest.substring(prefix.length());
  }
- // Both routes use GitHub. Pin the fallback checksum and APK to the same tag
- // even if a newer release goes live between the two requests.
+ // The static channel needs neither the API nor a redirect to a release CDN.
+ // Derive every download path locally; the manifest cannot select another host.
+ static JSONObject directInfo(String body)throws Exception{
+  JSONObject manifest=new JSONObject(body);
+  String name=manifest.optString("name"),digest=manifest.optString("sha256");
+  long size=manifest.optLong("size");
+  if(!name.matches(VERSION)||!digest.matches("[0-9a-f]{64}")||size<=0||size>(64L<<20))
+   throw new Problem("备用站版本清单无效，已停止更新");
+  return new JSONObject().put("name",name).put("sha256",digest).put("size",size).put("direct",true);
+ }
  static class Source{
   HttpsURLConnection open(URL url)throws IOException{return (HttpsURLConnection)url.openConnection();}
   String request(String address,File target)throws IOException{
    boolean latestPage=address.equals(WEB+"latest"),metadata=address.equals(API+"latest");
+   boolean direct=address.startsWith(DIRECT);
    URL url=new URL(address);
    for(int hop=0;hop<4;hop++){
     HttpsURLConnection h=open(url);
     try{
      h.setUseCaches(false);h.setInstanceFollowRedirects(false);
-     h.setConnectTimeout(6500);h.setReadTimeout(target==null?9000:35000);
+     h.setConnectTimeout(5000);h.setReadTimeout(target==null?6500:35000);
+     if(direct&&target==null)h.setRequestProperty("Cache-Control","no-cache");
      h.setRequestProperty("User-Agent","Qingjian-Android");
      h.setRequestProperty("Accept-Encoding","identity");
      h.setRequestProperty("Accept",metadata?"application/vnd.github+json":"application/octet-stream");
@@ -97,12 +109,14 @@ public final class ReleaseUpdates extends JobService {
       if(location==null||location.isEmpty())throw new IOException();
       URL next=new URL(url,location);
       if(latestPage)return tag(next);
-      if(metadata||!allowed(next))throw new Problem("更新地址不受信任，已停止更新");
+      if(direct||metadata||!allowed(next))throw new Problem("更新地址不受信任，已停止更新");
       url=next;continue;
      }
      if(code!=200)throw new Status(code);
      if(latestPage)throw new Problem("无法确认正式版地址，请检查网络登录状态");
      if(target==null)return Sync.read(h.getInputStream());
+     String content=h.getContentType();
+     if(content!=null&&content.toLowerCase(java.util.Locale.ROOT).startsWith("text/html"))throw new IOException();
      long length=h.getContentLengthLong();
      if(length>(64L<<20))throw new Problem("安装包超过大小限制，已停止更新");
      try(InputStream in=h.getInputStream();OutputStream out=new FileOutputStream(target)){
@@ -118,6 +132,9 @@ public final class ReleaseUpdates extends JobService {
    try{return asset(new JSONObject(request(API+"latest",null)));}
    catch(Problem unsafe){throw unsafe;}
    catch(IOException|JSONException unavailable){
+    try{return directInfo(request(DIRECT+"latest.json",null));}
+    catch(Problem unsafe){throw unsafe;}
+    catch(IOException|JSONException offline){/* Last resort: the normal release web page. */}
     String name=request(WEB+"latest",null);
     JSONObject info=new JSONObject().put("name",name);
     if(newer(name,current)){
@@ -127,17 +144,94 @@ public final class ReleaseUpdates extends JobService {
     return info;
    }
   }
+  // Four bounded streams for the static host only. Resume a broken stream
+  // within this attempt. No partial file is ever offered for installation.
+  static final class NoRanges extends IOException{}
+  void range(URL url,File target,long start,long end,long size,AtomicBoolean stop)throws IOException{
+   byte[] bytes=new byte[16384];
+   try(RandomAccessFile out=new RandomAccessFile(target,"rw")){
+    out.seek(start);
+    for(int attempt=0;start<=end&&!stop.get();attempt++){
+     HttpsURLConnection h=open(url);
+     try{
+      h.setUseCaches(false);h.setInstanceFollowRedirects(false);
+      h.setConnectTimeout(6500);h.setReadTimeout(20000);
+      h.setRequestProperty("User-Agent","Qingjian-Android");
+      h.setRequestProperty("Accept-Encoding","identity");
+      h.setRequestProperty("Range","bytes="+start+"-"+end);
+      int status=h.getResponseCode();
+      if(status==200||status==416)throw new NoRanges();
+      if(status/100==3)throw new Problem("备用站跳转异常，已停止更新");
+      if(status!=206)throw new Status(status);
+      String expected="bytes "+start+"-"+end+"/"+size;
+      if(!expected.equals(h.getHeaderField("Content-Range")))throw new Problem("备用站文件分段不匹配，已停止更新");
+      try(InputStream in=h.getInputStream()){
+       while(start<=end&&!stop.get()){
+        int n=in.read(bytes,0,(int)Math.min(bytes.length,end-start+1));
+        if(n<0)throw new EOFException();
+        out.write(bytes,0,n);start+=n;
+       }
+      }
+     }catch(Problem|NoRanges|Status failed){throw failed;}
+     catch(IOException retry){if(attempt>=2)throw retry;}
+     finally{h.disconnect();}
+    }
+   }
+  }
+  void parallel(String address,File target,long size)throws IOException{
+   URL url=new URL(address);
+   try(RandomAccessFile out=new RandomAccessFile(target,"rw")){out.setLength(0);}
+   AtomicBoolean stop=new AtomicBoolean();
+   ExecutorService pool=Executors.newFixedThreadPool(4);
+   java.util.ArrayList<Future<?>> jobs=new java.util.ArrayList<>();
+   try{
+    for(int i=0;i<4;i++){
+     long start=size*i/4,end=size*(i+1)/4-1;
+     jobs.add(pool.submit(()->{
+      try{range(url,target,start,end,size,stop);}
+      catch(Exception e){stop.set(true);throw e;}
+      return null;
+     }));
+    }
+    for(Future<?> job:jobs)job.get();
+   }catch(ExecutionException e){
+    if(e.getCause() instanceof IOException)throw (IOException)e.getCause();
+    throw new IOException(e.getCause());
+   }catch(InterruptedException e){
+    Thread.currentThread().interrupt();throw new InterruptedIOException();
+   }finally{
+    stop.set(true);pool.shutdownNow();
+    // Do not let a worker write into a file already reused by the next route.
+    boolean interrupted=false;
+    while(!pool.isTerminated())try{pool.awaitTermination(1,TimeUnit.SECONDS);}
+    catch(InterruptedException e){interrupted=true;}
+    if(interrupted)Thread.currentThread().interrupt();
+   }
+  }
   void download(JSONObject info,File target)throws Exception{
    String name=info.getString("name");
    if(!name.matches(VERSION))throw new Problem("版本号无效，已停止更新");
-   try{request(WEB+"download/v"+name+"/Qingjian.apk",target);}
-   catch(Problem unsafe){throw unsafe;}
-   catch(IOException interrupted){
-    long id=info.optLong("id");
-    if(id<=0)throw interrupted;
-    // The browser route can fail while GitHub's public release asset API works.
-    request(API+"assets/"+id,target);
+   String primary=WEB+"download/v"+name+"/Qingjian.apk",direct=DIRECT+"v"+name+"/Qingjian.apk";
+   boolean fromDirect=info.optBoolean("direct");
+   long id=info.optLong("id"),size=info.optLong("size");
+   if(size>(64L<<20))throw new Problem("安装包超过大小限制，已停止更新");
+   String[] routes={fromDirect?direct:primary,fromDirect?primary:direct,id>0?API+"assets/"+id:null};
+   IOException last=null;
+   for(String address:routes){
+    if(address==null)continue;
+    try{
+     if(address.equals(direct)&&size>=4L*1024*1024){
+      try{parallel(address,target,size);}catch(NoRanges unsupported){request(address,target);}
+     }else request(address,target);
+     if(size>0&&target.length()!=size)throw new EOFException();
+     return;
+    }catch(Problem unsafe){throw unsafe;}
+    catch(IOException unavailable){
+     if(Thread.currentThread().isInterrupted())throw unavailable;
+     last=unavailable;
+    }
    }
+   throw last;
   }
  }
  static boolean newer(String a,String b){
@@ -156,7 +250,7 @@ public final class ReleaseUpdates extends JobService {
    for(int i=0;i<list.length();i++){
     JSONObject a=list.getJSONObject(i);String digest=a.optString("digest");
     if(!a.optString("name").equals("Qingjian.apk")||a.optLong("id")<=0||!digest.matches("sha256:[a-f0-9]{64}"))continue;
-    return new JSONObject().put("name",name).put("sha256",digest.substring(7)).put("id",a.getLong("id"));
+    return new JSONObject().put("name",name).put("sha256",digest.substring(7)).put("id",a.getLong("id")).put("size",a.optLong("size"));
    }
   }
   throw new Problem("未找到带校验值的正式安装包");
@@ -173,7 +267,7 @@ public final class ReleaseUpdates extends JobService {
   try{info=source.latest(current);}
   catch(Exception e){throw new Problem(failure("查询版本",e));}
   String name=info.getString("name");
-  if(!newer(name,current))return "已是最新版本";
+  if(!newer(name,current))return info.optBoolean("direct")?"备用站暂未发现新版":"已是最新版本";
   if(name.equals(d.prefs.getString("ghReady",""))){
    try{
     JSONObject saved=new JSONObject(d.prefs.getString("ghInfo","{}"));
@@ -286,13 +380,18 @@ public final class ReleaseUpdates extends JobService {
   sw.setText("每天自动检查并下载");sw.setMinHeight(a.dp(48));sw.setChecked(auto(d));
   sw.setOnCheckedChangeListener((v,on)->{d.prefs.edit().putBoolean("ghAuto",on).apply();schedule(d);a.draw();});
   body.addView(sw);
-  body.addView(a.label("从 GitHub 公开仓库获取正式版，无需登录。下载可能使用移动数据，安装前需确认。",14,Screen.SUB,false));
+  body.addView(a.label("优先从 GitHub 获取正式版，连接失败时自动切换到备用下载站。无需登录，安装前需确认。",14,Screen.SUB,false));
   if(Build.VERSION.SDK_INT>=33&&a.checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0){
    a.space(body,12);body.addView(a.chip("允许更新提醒",v->{panel.dialog.dismiss();a.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},9);}));
   }
   a.space(body,12);
   body.addView(a.chip("浏览器下载最新版",v->{
    try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(WEB+"latest/download/Qingjian.apk")));}
+   catch(Exception e){a.say("无法打开浏览器");}
+  }));
+  a.space(body,10);
+  body.addView(a.chip("打开备用下载站",v->{
+   try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(DIRECT)));}
    catch(Exception e){a.say("无法打开浏览器");}
   }));
   a.space(body,10);
