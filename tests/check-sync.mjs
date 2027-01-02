@@ -140,5 +140,23 @@ try{
  assert.equal((await post(twins,phone))[1][1].id,two.id)
  assert.equal((await post([{...phoneItem,ref:crypto.randomUUID()}],phone))[1][0].r,'check')
  console.log('distinct same-amount records: edit and retry by ID, add dedup OK')
+ // An interrupted append may leave only the phone's ref available for deletion.
+ const beforeCancel=await changes(d4.next)
+ const cancel={op:'remove',ref:twins[0].ref}
+ assert.equal((await post(cancel,'bad','/edit'))[0],403)
+ assert.equal((await post({...cancel,ref:''},phone,'/edit'))[0],400)
+ for(const ref of [cancel.ref,cancel.ref,crypto.randomUUID()])
+  assert.equal((await post({op:'remove',ref},phone,'/edit'))[1].ok,true)
+ assert.deepEqual((await changes(beforeCancel.next)).rows,[{id:one.id,removed:true}])
+ assert.equal((await post([twins[1]],phone))[1][0].id,two.id)
+ console.log('lost append acknowledgement: withdraw by ref + idempotent replay OK')
+ const longNote='ChatGPT Pro · '+'续费'.repeat(130)
+ const longItem={...twins[0],ref:crypto.randomUUID(),note:longNote,merchant:longNote}
+ const [longAck]=(await post([longItem],phone))[1]
+ assert.ok(longAck.id)
+ const echoed=(await changes(beforeCancel.next)).rows.find(row=>row.id===longAck.id)
+ assert.equal(echoed.note,longNote);assert.equal(echoed.merchant,longNote)
+ assert.equal((await post([{...longItem,ref:crypto.randomUUID(),note:'长'.repeat(513)}],phone))[0],400)
+ console.log('long manual note round trip and overflow rejection OK')
  if(testOcr)console.log('OCR, replay, cleanup, snapshot, authentication OK')
 }finally{clearTimeout(timer);p.kill()}

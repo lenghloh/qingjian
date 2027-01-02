@@ -60,6 +60,7 @@ class Store extends LocalStore{
   }catch(Exception ignored){}
  }
  void applyPage(JSONObject page,boolean last)throws Exception{
+  Set<String> events=new HashSet<>(),roles=new LinkedHashSet<>();
   SQLiteDatabase db=getWritableDatabase();db.beginTransactionNonExclusive();
   try{
    JSONArray a=page.getJSONArray("rows");
@@ -79,23 +80,69 @@ class Store extends LocalStore{
      JSONObject pending=null;
      try(Cursor e=db.rawQuery("SELECT fields FROM edits WHERE pc=? AND op='edit'",new String[]{""+id})){if(e.moveToFirst())pending=new JSONObject(e.getString(0));}
      if(pending!=null)applyFields(db,id,pending);
+     Topics.collectPair(pending==null?x.optString("project"):pending.optString("project",x.optString("project")),events,roles);
     }
    }
    db.execSQL("DELETE FROM checkpoint");db.execSQL("INSERT INTO checkpoint VALUES(?)",new Object[]{page.getLong("next")});
    if(last)db.execSQL("UPDATE entries SET state='已同步' WHERE state='已上传'");
    db.setTransactionSuccessful();
   }finally{db.endTransaction();}
+  if(!roles.isEmpty())Topics.rememberTypes(this,events,roles);
   TodayWidget.changed(ctx);
  }
  void set(String id,String state){getWritableDatabase().execSQL("UPDATE entries SET state=? WHERE id=?",new Object[]{state,id});TodayWidget.changed(ctx);}
  // ---- 手机账单 ----
+ // The server acknowledges a repeated ref by ID, without re-applying its fields.
+ // Persist only edits made since the first attempt, including after a lost reply.
+ static final String UPLOAD="_pendingUpload";
+ static void trackChanges(JSONObject before,JSONObject after)throws JSONException{
+  JSONObject patch=before.optJSONObject(UPLOAD);
+  if(patch==null)return;
+  for(String key:new String[]{"date","time","merchant","category","type","channel","note","project"})
+   if(!before.optString(key).equals(after.optString(key)))patch.put(key,after.optString(key));
+  if(before.optBoolean("reimbursable")!=after.optBoolean("reimbursable"))
+   patch.put("reimbursable",after.optBoolean("reimbursable"));
+  long cents=after.optLong("cents",cents(after.optString("amount")));
+  if(before.optLong("cents",cents(before.optString("amount")))!=cents)
+   patch.put("amount",String.format(Locale.US,"%.2f",cents/100.0));
+  after.put(UPLOAD,patch);
+ }
+ @Override JSONObject local(String id){
+  JSONObject row=super.local(id);
+  return row!=null&&row.has("_withdraw")?null:row;
+ }
+ @Override void enrichLocal(String id,JSONObject data)throws JSONException{
+  if(data.has(UPLOAD)){
+   JSONObject before=local(id);
+   if(before==null)return;
+   trackChanges(before,data);
+  }
+  super.enrichLocal(id,data);
+ }
+ @Override void updateLocal(String id,JSONObject data){
+  SQLiteDatabase db=getWritableDatabase();db.beginTransactionNonExclusive();
+  try{
+   JSONObject before=local(id);
+   if(before!=null){
+    if(!"支出".equals(data.optString("type","支出")))data.remove("reimbursable");
+    trackChanges(before,data);
+    super.updateLocal(id,data);
+   }
+   db.setTransactionSuccessful();
+  }catch(JSONException ex){throw new IllegalStateException(ex);}
+  finally{db.endTransaction();}
+ }
  void confirmLocal(String id,long pc,JSONObject data,String sent)throws Exception{
   SQLiteDatabase db=getWritableDatabase();db.beginTransactionNonExclusive();
   try{
    db.execSQL("INSERT OR REPLACE INTO mirror VALUES(?,?,?,?,?,?,?,?,?,?,?)",new Object[]{pc,data.getString("date"),data.optString("time"),data.optString("merchant"),data.optString("category","待分类"),data.optString("type","支出"),data.optLong("cents",cents(data.optString("amount"))),data.optString("channel"),data.optString("project"),data.optString("note"),reimbursable(data)?1:0});
    JSONObject current=local(id);
    if(current==null)editMirror(pc,null,true);
-   else if(!current.toString().equals(sent))editMirror(pc,current,false);
+   else{
+    JSONObject patch=current.optJSONObject(UPLOAD);
+    if(patch!=null){if(patch.length()>0)editMirror(pc,patch,false);}
+    else if(!current.toString().equals(sent))editMirror(pc,current,false);
+   }
    db.execSQL("DELETE FROM entries WHERE id=?",new Object[]{id});
    db.setTransactionSuccessful();
   }finally{db.endTransaction();}
@@ -129,7 +176,20 @@ class Store extends LocalStore{
   finally{db.endTransaction();}
   schedule();
  }
- void deleteLocal(String id){super.deleteLocal(id);TodayWidget.changed(ctx);}
+ @Override void deleteLocal(String id){
+  SQLiteDatabase db=getWritableDatabase();db.beginTransactionNonExclusive();
+  try{
+   JSONObject row=local(id);
+   if(row!=null&&row.has(UPLOAD)&&!row.optString("ref").isEmpty()){
+    // May already exist on the desktop. Keep the opaque ref, never the bill.
+    JSONObject cancel=new JSONObject().put("ref",row.getString("ref")).put("_withdraw",true);
+    db.execSQL("UPDATE entries SET data=?,state='撤回中',day='' WHERE id=?",new Object[]{cancel.toString(),id});
+   }else if(row!=null)super.deleteLocal(id);
+   db.setTransactionSuccessful();
+  }catch(JSONException ex){throw new IllegalStateException(ex);}
+  finally{db.endTransaction();}
+  schedule();
+ }
  void schedule(){
   TodayWidget.changed(ctx);
   if(!syncEnabled())return;
@@ -146,6 +206,6 @@ class Store extends LocalStore{
   if(old==null||old.getIntervalMillis()!=900000L){js.cancel(72);js.schedule(new JobInfo.Builder(72,new ComponentName(ctx,Sync.class)).setRequiredNetworkType(net).setPeriodic(900000L).setPersisted(true).build());}
  }
  boolean pending(){
-  return syncEnabled()&&count("SELECT EXISTS(SELECT 1 FROM entries WHERE "+LOCAL_ROWS+") OR EXISTS(SELECT 1 FROM edits)")!=0;
+  return syncEnabled()&&count("SELECT EXISTS(SELECT 1 FROM entries WHERE "+LOCAL_ROWS+" OR state='撤回中') OR EXISTS(SELECT 1 FROM edits)")!=0;
  }
 }

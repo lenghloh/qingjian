@@ -13,15 +13,28 @@ final class PlanNote extends EditText {
  Runnable onChange=()->{};
  PlanNote(Screen ui,String path,String raw){
   super(ui);this.ui=ui;
-  product=product(path);
-  String note=Topics.memo(path,raw);
-  if(!product.isEmpty())for(String name:choices(ui.db,product)){
+  product=product(path);rememberBranch(path);
+  setText(unpack(Topics.memo(path,raw),false));
+ }
+ // A retired shortcut can still appear in historical notes. Only replace it
+ // when a new tier is explicitly chosen, never by opening the editor.
+ String unpack(String note,boolean replacing){
+  if(product.isEmpty())return note;
+  for(String name:replacing?known(ui.db,product):choices(ui.db,product)){
    String prefix=product+" "+name;
    if(note.equals(prefix)||note.startsWith(prefix+Topics.SEP)){
-    tier=name;note=note.length()==prefix.length()?"":note.substring(prefix.length()+Topics.SEP.length());break;
+    if(!replacing)tier=name;
+    return note.length()==prefix.length()?"":note.substring(prefix.length()+Topics.SEP.length());
    }
   }
-  setText(note);
+  return note;
+ }
+ void choose(String name){
+  String note=getText().toString();
+  String extra=tier.isEmpty()?unpack(note,true):note;
+  tier=tier.equals(name)?"":name;
+  if(!extra.equals(note))setText(extra);
+  onChange.run();
  }
  static String product(String path){
   if(!"AI".equalsIgnoreCase(Topics.level(path,1))||Topics.level(path,2).isEmpty())return "";
@@ -42,26 +55,48 @@ final class PlanNote extends EditText {
   if(raw!=null)try{return Topics.names(new JSONArray(raw));}catch(org.json.JSONException ignored){}
   return new ArrayList<>(presets(product));
  }
+ static String retiredKey(String product){return "retired."+key(product);}
+ static Set<String> known(Store db,String product){
+  Set<String> names=new HashSet<>(db.prefs.getStringSet(retiredKey(product),Collections.emptySet()));
+  names.addAll(presets(product));names.addAll(choices(db,product));return names;
+ }
+ static void copyChoices(Store db,String old,String name){
+  if(db.prefs.contains(key(name))||old.equalsIgnoreCase(name))return;
+  LinkedHashSet<String> names=new LinkedHashSet<>(presets(name));names.addAll(choices(db,old));
+  db.prefs.edit().putString(key(name),new JSONArray(names).toString()).apply();
+ }
  static void excludePlans(Store db,String root,Set<String> labels){
-  if(!Topics.subs(db,root).contains("AI"))return;
-  for(String product:Topics.subs(db,root+"/AI")){
-   Set<String> names=new HashSet<>(presets(product));names.addAll(choices(db,product));
-   for(String name:names)labels.add(product+" "+name);
-  }
+  for(String branch:Topics.subs(db,root))if("AI".equalsIgnoreCase(branch))
+   for(String product:Topics.subs(db,root+"/"+branch))
+    for(String name:known(db,product))labels.add(product+" "+name);
  }
  String value(){
   String extra=getText().toString().trim();
   if(tier.isEmpty())return extra;
   return product+" "+tier+(extra.isEmpty()?"":Topics.SEP+extra);
  }
+ String branch="";
+ boolean listed;
+ void rememberBranch(String path){
+  branch=product.isEmpty()?"":path.substring(0,path.lastIndexOf('/'));
+  listed=!branch.isEmpty()&&Topics.subs(ui.db,branch).contains(product);
+ }
  void bind(String path,boolean income){
   String next=income?"":product(path);
   if(!next.equals(product)){
    // Snapshot the full label before clearing the tier. Watchers must see it only once.
    String keep=income&&!tier.isEmpty()?value():null;
-   tier="";product=next;
+   boolean renamed=listed&&!tier.isEmpty()&&!next.isEmpty()&&path.equals(branch+"/"+next)
+     &&!Topics.subs(ui.db,branch).contains(product)&&choices(ui.db,next).contains(tier);
+   if(!renamed)tier="";
+   product=next;
    if(keep!=null)setText(keep);
+   else if(!next.isEmpty()&&!renamed){
+    String raw=getText().toString(),extra=unpack(raw,false);
+    if(!raw.equals(extra))setText(extra);
+   }
   }
+  rememberBranch(path);
   hint=path!=null&&path.contains("/")?"留空显示 "+Topics.leaf(path):"添加备注";
   setHint(hint);
   onChange.run();
@@ -75,13 +110,13 @@ final class PlanNote extends EditText {
   if(!tier.isEmpty()&&!names.contains(tier))names.add(tier);
   for(String name:names){
    TextView chip=ui.topics.pill(name,name.equals(tier),v->{
-    tier=tier.equals(name)?"":name;onChange.run();render(row);
+    choose(name);render(row);
    });
    chip.setContentDescription(product+" "+name);
    chip.setOnLongClickListener(v->{
     Sheet.confirm(ui,"移除「"+name+"」？","仅从 "+product+" 的快捷档位中移除，已保存的账单不变。","移除",()->{
      names.remove(name);save(names);
-     if(name.equals(tier))tier="";
+     if(name.equals(tier)){String note=value();tier="";setText(note);}
      onChange.run();render(row);
     });
     return true;
@@ -97,12 +132,14 @@ final class PlanNote extends EditText {
      input.setError("请填写 1 至 16 个字，不含斜杠或间隔号");return;
     }
     for(String old:names)if(old.equalsIgnoreCase(name)){input.setError("已有该档位");return;}
-    names.add(name);save(names);tier=name;sheet.dialog.dismiss();onChange.run();render(row);
+    names.add(name);save(names);choose(name);sheet.dialog.dismiss();render(row);
    });
    sheet.dialog.show();
   }));
  }
  void save(List<String> names){
-  ui.db.prefs.edit().putString(key(product),new JSONArray(names).toString()).apply();
+  Set<String> retired=known(ui.db,product);retired.removeAll(names);
+  ui.db.prefs.edit().putString(key(product),new JSONArray(names).toString())
+    .putStringSet(retiredKey(product),retired).apply();
  }
 }

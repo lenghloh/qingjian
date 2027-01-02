@@ -88,7 +88,7 @@ public final class PayReview extends BroadcastReceiver {
      if(fillAmount)old.put("cents",cents).put("amount",f[0]);
      pending=receipt&&!c.isNull(3);
      if(pending)sql.execSQL("UPDATE pay_review SET data=?,cents=? WHERE id=?",new Object[]{old.toString(),cents,key});
-     else sql.execSQL("UPDATE entries SET data=? WHERE id=?",new Object[]{old.toString(),key});
+     else db.enrichLocal(key,old);
      merged=true;data=old;id=key;break;
     }
    }

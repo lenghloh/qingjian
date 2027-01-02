@@ -97,6 +97,8 @@ public class OfflineRegression {
   input.bind("退款",Screen.isIncomeKind("退款"));
   assertEquals("",input.tier);assertEquals("",input.product);
   assertEquals("ChatGPT Pro · 退订",input.getText().toString());
+  input.bind("学习科研/AI/ChatGPT",false);assertEquals("Pro",input.tier);
+  input.choose("Plus");assertEquals("ChatGPT Plus · 退订",input.value());
  }
  @Test public void offlineTopics()throws Exception{
   assertEquals(8,Topics.subs(s.db,"Cosplay").size());

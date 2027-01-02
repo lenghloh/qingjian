@@ -54,6 +54,10 @@ for(const upgrade of [true,false]){
  const notice=db.prepare(sql(store,'INSERT OR IGNORE INTO entries'))
  notice.run('missing',81,'{}','缺金额',record.date)
  notice.run('notice',82,JSON.stringify(record),'本机',record.date)
+ // A cancelled upload is neither an expense nor a fresh append candidate.
+ ins.run('cancel',0,JSON.stringify({ref:'test',_withdraw:true}),'撤回中',record.date)
+ assert.equal(db.prepare(sql(sync,"SELECT id,data FROM entries WHERE state='撤回中'")).get().id,'cancel')
+ assert.equal(db.prepare(upload).all().some(row=>row.id==='cancel'),false)
  db.exec("INSERT INTO mirror VALUES(11,'2020-10-01','14:20:00','商户','购物','支出',200,'微信支付','','已在手机保存',1)")
  assert.equal(select().length,76+Number(upgrade))
  const edited={...record,category:'学习科研/AI/Gemini',project:'20270202 · 测试角色',date:'2021-01-01',note:'新备注'}
@@ -87,6 +91,9 @@ for(const upgrade of [true,false]){
   for(const row of batch)db.prepare(sql(store,'DELETE FROM entries WHERE id=')).run(row.id)
  }
  assert.deepEqual(batches,[30,30,15+Number(upgrade)])
+ const withdraw=db.prepare(sql(sync,"DELETE FROM entries WHERE id=? AND state='撤回中'"))
+ assert.equal(withdraw.run('missing').changes,0)
+ assert.equal(withdraw.run('cancel').changes,1)
  assert.equal(db.prepare('SELECT count(*) AS n FROM entries').get().n,1)
  console.log(upgrade?'Upgrade from 0.7':'New local book','OK. Month query, edit, delete, notification, export and later sync batches',batches)
  db.close()

@@ -1701,4 +1701,145 @@ public class OrderRegression {
   assertEquals(1,s.db.count("SELECT count(*) FROM edits"));
   assertEquals(1,s.db.count("SELECT count(*) FROM edits WHERE pc=2"));
  }
+
+ @Test public void refundAndRetirePlan()throws Exception{
+  String path="学习科研/AI/ChatGPT";
+  PlanNote field=new PlanNote(s,path,"ChatGPT Pro · 月付");
+  field.bind("退款",true);field.bind(path,false);
+  assertEquals("Pro",field.tier);assertEquals("月付",field.getText().toString());
+  assertEquals("ChatGPT Pro · 月付",field.value());
+  s.addStep=2;s.addCat=path;s.addAmount="11";s.draw();frames(190);
+  tap(text(s.col,"+ 档位"));tagInput("年付");s.addNote.setText("账期");
+  assertTrue(text(s.col,"年付").performLongClick());tap(text(sheetView(),"移除"));
+  assertEquals("ChatGPT 年付 · 账期",s.addNoteText);
+  tap(text(s.col,"Pro"));assertEquals("ChatGPT Pro · 账期",s.addNoteText);
+ }
+ @Test public void renamedCategoryKeepsGridSlot(){
+  String[] order=s.visibleCats(false),other=s.visibleCats(true);
+  int i=java.util.Arrays.asList(order).indexOf("餐饮");assertTrue(i>=0);
+  s.categoryForm("餐饮",false,s::draw);tagInput("日常餐食");
+  order[i]="日常餐食";assertArrayEquals(order,s.visibleCats(false));assertArrayEquals(other,s.visibleCats(true));
+  assertTrue(Topics.subs(s.db,"日常餐食").contains("午饭"));
+ }
+ @Test public void detachArchivedRole()throws Exception{
+  Store d=s.db;
+  Topics.put(d,"甲",false,java.util.Collections.emptyList(),false);
+  Topics.put(d,"外拍",true,java.util.Collections.singletonList("甲"),false);
+  Topics.removeMeta(d,"甲");
+  s.topics.form(s.topics.load("外拍"),"外拍",n->{});
+  tap(text(sheetView(),"甲 · 已归档"));tap(text(sheetView(),"保存"));
+  assertTrue(s.topics.load("外拍").manualRoles("外拍").isEmpty());
+  assertFalse(Topics.activeRoles(d).contains("甲"));
+ }
+ @Test public void rememberSyncedRole()throws Exception{
+  JSONObject row=new JSONObject().put("date","2027-02-02").put("category","cos/假发").put("merchant","店").put("cents",1200);
+  JSONArray rows=new JSONArray().put(new JSONObject(row.toString()).put("id",12).put("project","外拍 · 甲"))
+    .put(row.put("id",13).put("project","甲"));
+  s.db.applyPage(new JSONObject().put("rows",rows).put("next",2),true);
+  s.db.applyPage(new JSONObject().put("rows",new JSONArray().put(new JSONObject().put("id",12).put("removed",true))).put("next",3),true);
+  assertTrue(Topics.activeRoles(s.db).contains("甲"));assertFalse(s.topics.load("甲").event("甲"));
+ }
+ @Test public void retapDuringBubbleRetraction(){
+  motion(1);s.home(0);frames(300);
+  View button=(View)text(s.page,"记一笔").getParent();
+  entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(100);Screen.EntryPage first=s.staged;
+  entryTouch(button,MotionEvent.ACTION_CANCEL,.5f);
+  int[] loc=new int[2];button.getLocationInWindow(loc);long t=android.os.SystemClock.uptimeMillis();
+  for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+   MotionEvent e=MotionEvent.obtain(t,t,action,loc[0]+button.getWidth()*.5f,loc[1]+button.getHeight()*.5f,0);
+   s.dispatchTouchEvent(e);e.recycle();
+  }
+  frames(500);assertEquals(1,s.addStep);assertNull(s.staged);assertNull(first.getParent());
+ }
+ @Test public void manyEdits()throws Exception{
+  Stub link=new Stub();
+  for(int i=10;i<77;i++)s.db.getWritableDatabase().execSQL("INSERT INTO edits VALUES(?,'edit','{}',?)",new Object[]{i,5});
+  assertTrue(Sync.push(s.db,link));assertFalse(s.db.pending());
+ }
+ class LostReply extends Stub{
+  boolean first=true;
+  JSONObject edit;
+  LostReply()throws Exception{}
+  @Override String post(String path,String body)throws Exception{
+   assertFalse(body.contains("_pendingUpload"));
+   if(path.equals("/append")){
+    if(first){first=false;throw new java.io.IOException();}
+    return "[{\"r\":\"ok\",\"id\":90}]";
+   }
+   if(path.equals("/edit")){edit=new JSONObject(body);return "{\"ok\":true}";}
+   return super.post(path,body);
+  }
+ }
+ String loseReply(LostReply link)throws Exception{
+  String ref=java.util.UUID.randomUUID().toString();
+  sample("retry","2027-02-02","支出","软件/AI/ChatGPT",1200,"10:15");
+  s.db.updateLocal("retry",s.db.local("retry").put("ref",ref).put("note","ChatGPT Plus"));
+  try{Sync.push(s.db,link);fail();}catch(java.io.IOException expected){}
+  return ref;
+ }
+ @Test public void editAfterLostAppendReply()throws Exception{
+  LostReply link=new LostReply();loseReply(link);
+  s.db.updateLocal("retry",s.db.local("retry").put("note","ChatGPT Pro").put("project","外拍 · 甲"));
+  assertTrue(Sync.push(s.db,link));assertNotNull(link.edit);
+  assertEquals(90,link.edit.getLong("id"));assertEquals("ChatGPT Pro",link.edit.getString("note"));
+  assertEquals("外拍 · 甲",link.edit.getString("project"));assertFalse(link.edit.has("amount"));
+  assertFalse(s.db.pending());
+ }
+ @Test public void deleteAfterLostAppendReply()throws Exception{
+  LostReply link=new LostReply();String ref=loseReply(link);
+  s.db.deleteLocal("retry");assertNull(s.db.local("retry"));assertTrue(s.db.pending());
+  assertTrue(Sync.push(s.db,link));assertNotNull(link.edit);
+  assertEquals(ref,link.edit.getString("ref"));assertEquals("remove",link.edit.getString("op"));
+  assertFalse(link.edit.has("note"));assertFalse(s.db.pending());
+ }
+ @Test public void renamePlanProduct()throws Exception{
+  s.addStep=2;s.addCat="学习科研/AI/ChatGPT";s.addAmount="10";s.draw();frames(190);
+  tap(text(s.col,"+ 档位"));tagInput("团队版");s.addNote.setText("月付");
+  assertTrue(text(s.col,"ChatGPT").performLongClick());
+  tap((View)text(sheetView(),"重命名").getParent());tagInput("GPT");
+  assertEquals("学习科研/AI/GPT",s.addCat);
+  assertEquals("GPT 团队版 · 月付",s.addNoteText);
+  assertTrue(PlanNote.choices(s.db,"ChatGPT").contains("团队版"));
+  s.draw();frames(200);assertTrue(text(s.col,"团队版").isSelected());
+  tap(text(s.col,"Claude"));assertEquals("月付",s.addNoteText);
+ }
+ @Test public void renamingBackKeepsNewLeaves(){
+  Topics.setSubs(s.db,"甲类",java.util.Collections.singletonList("第二级"));
+  Topics.setSubs(s.db,"甲类/第二级",java.util.Collections.singletonList("旧项"));
+  Topics.copyTree(s.db,"甲类","乙类");
+  Topics.setSubs(s.db,"乙类/第二级",java.util.Arrays.asList("旧项","新增"));
+  Topics.copyTree(s.db,"乙类","甲类");
+  assertEquals(java.util.Arrays.asList("旧项","新增"),Topics.subs(s.db,"甲类/第二级"));
+ }
+ @Test public void drawDuringHoldKeepsTouchTarget(){
+  motion(1);s.home(0);frames(300);
+  View button=(View)text(s.page,"记一笔").getParent();
+  entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(110);
+  Screen.EntryPage bubble=s.staged;s.draw();assertSame(bubble,s.staged);
+  entryTouch(button,MotionEvent.ACTION_UP,.5f);frames(500);
+  assertEquals(1,s.addStep);assertSame(bubble,s.page);assertNull(s.staged);
+  s.onBackPressed();frames(350);assertEquals(0,s.addStep);assertNull(bubble.getParent());
+ }
+ @Test public void retryEnrichedRefund()throws Exception{
+  LostReply link=new LostReply();loseReply(link);
+  s.db.enrichLocal("retry",s.db.local("retry").put("merchant","真实商户"));
+  s.db.updateLocal("retry",s.db.local("retry").put("amount","25.20").put("cents",2520).put("reimbursable",true));
+  s.db.updateLocal("retry",s.db.local("retry").put("type","退款"));
+  assertTrue(Sync.push(s.db,link));assertEquals("真实商户",link.edit.getString("merchant"));
+  assertEquals("25.20",link.edit.getString("amount"));assertEquals("退款",link.edit.getString("type"));
+  assertFalse(link.edit.optBoolean("reimbursable"));assertFalse(link.edit.has("note"));
+ }
+ @Test public void olderDesktopWithdrawal()throws Exception{
+  LostReply link=new LostReply(){
+   @Override String post(String path,String body)throws Exception{
+    if(path.equals("/edit"))throw new Sync.Rejected(400);
+    return super.post(path,body);
+   }
+  };
+  loseReply(link);s.db.deleteLocal("retry");
+  try{Sync.push(s.db,link);fail();}catch(Sync.UpgradeRequired expected){}
+  assertTrue(s.db.pending());assertEquals(0,s.db.seq());assertNull(s.db.local("retry"));
+  LostReply updated=new LostReply();assertTrue(Sync.push(s.db,updated));
+  assertFalse(s.db.pending());assertNull(s.db.mirrorRow(90));
+ }
 }

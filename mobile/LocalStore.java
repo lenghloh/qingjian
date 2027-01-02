@@ -93,6 +93,10 @@ abstract class LocalStore extends SQLiteOpenHelper{
   getWritableDatabase().execSQL("UPDATE entries SET data=?,state='本机',stamp=?,day=? WHERE id=?",new Object[]{data.toString(),System.currentTimeMillis(),data.optString("date"),id});
   schedule();
  }
+ // Enrich an automated payment without moving its original detection time.
+ void enrichLocal(String id,JSONObject data)throws JSONException{
+  getWritableDatabase().execSQL("UPDATE entries SET data=? WHERE id=?",new Object[]{data.toString(),id});
+ }
  void deleteLocal(String id){getWritableDatabase().execSQL("DELETE FROM entries WHERE id=?",new Object[]{id});}
  // ---- 通知监听产生的自动记账（旧接口保留） ----
  void add(String id,long t,String channel,String[] fields,boolean manual)throws Exception{

@@ -145,9 +145,16 @@ final class Topics {
    String dest=to+"/"+child;
    if(existing&&!list.contains(child)&&(presets.contains(child)||d.prefs.contains("subCats."+dest)))continue;
    list.add(child);
+   String origin=from+"/"+child;
+   List<String> children=subs(d,origin);
    if(!d.prefs.contains("subCats."+dest)){
-    List<String> children=subs(d,from+"/"+child);
-    if(d.prefs.contains("subCats."+from+"/"+child))setSubs(d,dest,children);
+    if(d.prefs.contains("subCats."+origin))setSubs(d,dest,children);
+   }else{
+    // Renaming back must carry newly added leaves without reviving removed presets.
+    List<String> target=subs(d,dest);
+    if(target.isEmpty())continue;
+    for(String n:children)if(!target.contains(n)&&!defaults(origin).contains(n)&&!defaults(dest).contains(n))target.add(n);
+    setSubs(d,dest,target);
    }
   }
   if(!existing){
@@ -170,7 +177,6 @@ final class Topics {
  // Use only explicit pairs as evidence. Never reinterpret an existing event
  // or archive flag, and remember the role before the last pair is split.
  static JSONObject projectTypes(Store d){
-  JSONObject meta=metadata(d);
   Set<String> events=new HashSet<>(),roles=new LinkedHashSet<>();
   try(Cursor c=d.getReadableDatabase().rawQuery("SELECT DISTINCT project FROM mirror WHERE instr(project,?)>0",new String[]{SEP})){
    while(c.moveToNext())collectPair(c.getString(0),events,roles);
@@ -178,15 +184,16 @@ final class Topics {
   try(Cursor c=d.getReadableDatabase().rawQuery("SELECT data FROM entries WHERE "+Store.LOCAL_ROWS+" AND instr(data,?)>0",new String[]{SEP})){
    while(c.moveToNext())try{collectPair(new JSONObject(c.getString(0)).optString("project"),events,roles);}catch(JSONException ignored){}
   }
-  return rememberTypes(d,meta,events,roles);
+  return rememberTypes(d,events,roles);
  }
- private static JSONObject rememberTypes(Store d,JSONObject meta,Set<String> events,Set<String> roles){
+ static synchronized JSONObject rememberTypes(Store d,Set<String> events,Set<String> roles){
+  JSONObject latest=metadata(d);
   boolean changed=false;
-  for(String r:roles)if(!meta.has(r)&&!events.contains(r))try{
-   meta.put(r,new JSONObject().put("kind","role"));changed=true;
+  for(String r:roles)if(!latest.has(r)&&!events.contains(r))try{
+   latest.put(r,new JSONObject().put("kind","role"));changed=true;
   }catch(JSONException ignored){}
-  if(changed)d.prefs.edit().putString("projectMeta",meta.toString()).apply();
-  return meta;
+  if(changed)d.prefs.edit().putString("projectMeta",latest.toString()).apply();
+  return latest;
  }
  static void collectPair(String raw,Set<String> events,Set<String> roles){
   int at=raw.indexOf(SEP);
@@ -244,14 +251,14 @@ final class Topics {
   if(ensureEvent(u.db,code))return true;
   u.say("该日期名称已用于角色，请选择自定义活动");return false;
  }
- static void put(Store d,String name,boolean event,Collection<String> roles,boolean archived)throws JSONException{
+ static synchronized void put(Store d,String name,boolean event,Collection<String> roles,boolean archived)throws JSONException{
   JSONObject meta=metadata(d),item=new JSONObject().put("kind",event?"event":"role")
     .put("archived",archived).put("updatedAt",System.currentTimeMillis());
   if(event)item.put("roles",new JSONArray(new LinkedHashSet<>(roles)));
   meta.put(name,item);d.prefs.edit().putString("projectMeta",meta.toString()).apply();
   if(archived&&name.equals(d.prefs.getString("activeProject","")))activate(d,"");
  }
- static void removeMeta(Store d,String name){
+ static synchronized void removeMeta(Store d,String name){
   JSONObject meta=metadata(d);
   // Preserve the meaning of role-only historical records.
   JSONObject old=meta.optJSONObject(name);
@@ -333,6 +340,8 @@ final class Topics {
     setSubs(u.db,parent+"/"+n,subs(u.db,parent+"/"+old));
     setSubs(u.db,parent+"/"+old,Collections.emptyList());
    }
+   if(!old.isEmpty()&&!old.equals(n)&&"AI".equalsIgnoreCase(level(parent,1)))
+    PlanNote.copyChoices(u.db,old,n);
    if(values.contains(old))values.set(values.indexOf(old),n);else if(!values.contains(n))values.add(n);
    setSubs(u.db,parent,values);p.dialog.dismiss();done.accept(n);
   });p.dialog.show();
@@ -463,7 +472,7 @@ final class Topics {
   final Map<String,Long> groups=new LinkedHashMap<>();
  }
  static class Book{
-  final JSONObject meta;
+  JSONObject meta;
   final Map<String,Total> totals=new LinkedHashMap<>();
   final Map<String,LinkedHashSet<String>> roleEvents=new LinkedHashMap<>();
   final Map<String,LinkedHashSet<String>> eventRoles=new LinkedHashMap<>();
@@ -515,7 +524,7 @@ final class Topics {
   // An imported role-only row may precede the pair that identifies it.
   // Resolve grouping once, after the same pass over local and mirrored rows.
   void finish(Store d){
-   rememberTypes(d,meta,eventRoles.keySet(),roleEvents.keySet());
+   if(!roleEvents.isEmpty())meta=rememberTypes(d,eventRoles.keySet(),roleEvents.keySet());
    for(Map.Entry<String,Total> item:totals.entrySet()){
     boolean byParent=event(item.getKey());
     Map<String,Long> groups=item.getValue().groups;
@@ -681,6 +690,7 @@ final class Topics {
   if(fresh)b.addView(name);
   Sheet p=new Sheet(u,fresh?(event[0]?"新建活动":"新建角色"):current,null,b);
   LinkedHashSet<String> roles=book.manualRoles(current);
+  Set<String> pinned=new HashSet<>(roles);
   LinearLayout opts=u.layout(true),links=u.layout(false);u.space(b,10);b.addView(opts);b.addView(links);
   Runnable[] render={null};
   render[0]=()->{
@@ -693,16 +703,16 @@ final class Topics {
      u.fill(opts,t);
     }
    }
-   if(!event[0]||!book.hasRoles())return;
+   if(!event[0]||(!book.hasRoles()&&pinned.isEmpty()))return;
    if(book.eventRoles.containsKey(current)){
     u.space(links,8);links.addView(u.label("随账单关联的角色会自动更新，点选后固定关联。",12,MUTED,false));
    }
    u.space(links,12);links.addView(u.label("Cos 角色 · 可选（多选）",13,SUB,true));u.space(links,8);
    FlowWrap wrap=new FlowWrap(u,u.dp(8),u.dp(8));
-   for(String n:book.sorted())if(!book.event(n)&&!book.archived(n)){
+   for(String n:book.sorted())if(!book.event(n)&&(!book.archived(n)||pinned.contains(n))){
     boolean on=roles.contains(n);
     boolean linked=book.eventRoles.containsKey(current)&&book.eventRoles.get(current).contains(n);
-    String caption=linked&&!on?n+" · 随账单":n;
+    String caption=book.archived(n)?n+" · 已归档":linked&&!on?n+" · 随账单":n;
     TextView cb=pill(caption,on,v->{if(roles.contains(n))roles.remove(n);else roles.add(n);render[0].run();});
     wrap.addView(cb);
    }

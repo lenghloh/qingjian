@@ -125,14 +125,23 @@ final class CategorySheets {
      edit.putStringSet(LocalStore.removedKey(incomeDefault),hidden);
      if(side[0]==incomeDefault)cats.removed.add(current);
      Topics.copyTree(ui.db,current,name);
-     edit.remove(Topics.roleKey(current));
+     if(!Arrays.asList(ui.visibleCats(!incomeDefault)).contains(current))edit.remove(Topics.roleKey(current));
+     if(side[0]==incomeDefault){
+      ArrayList<String> order=new ArrayList<>(Arrays.asList(ui.visibleCats(incomeDefault)));
+      int index=order.indexOf(current);
+      if(index>=0){order.set(index,name);ui.putOrder(edit,incomeDefault,order);}
+     }
     }
     ui.placeCustom(name,side[0]);
     cats.removed.remove(name);edit.putStringSet(LocalStore.removedKey(side[0]),cats.removed);
     if(restoring)ui.say("已恢复分类 "+name);
-   }else if(!sideLocked){
-    // 编辑自定义分类时换了归属侧：从旧侧移除并加入新侧
-    if(ui.customCats(!side[0]).contains(current)&&!ui.customCats(side[0]).contains(current))ui.moveCustomSide(current,side[0]);
+   }else if(!sideLocked&&side[0]!=incomeDefault){
+    Categories target=ui.categories(side[0]);
+    String error=target.error(current,side[0]);
+    if(error!=null){input.setError(error);return;}
+    ui.moveCustomSide(current,side[0]);
+    target.removed.remove(current);
+    edit.putStringSet(LocalStore.removedKey(side[0]),target.removed);
    }
    if(editing&&!Topics.isCos(name)){
     if(Topics.isCos(current)||(allowRoles!=null&&allowRoles.isChecked()))edit.putBoolean(Topics.roleKey(name),true);

@@ -139,6 +139,20 @@ function serve(req,res){
  if(req.url==='/receipt')return end(200,receipt(s,add))
  if(req.url==='/edit'){
   const b=JSON.parse(s)
+  // The phone may have deleted a pending upload before receiving its desktop ID.
+  // Retrying this exact source reference is safe even if the append never arrived.
+  if(b.op==='remove'&&b.id===undefined&&typeof b.ref==='string'&&/^[a-f0-9-]{36}$/.test(b.ref)){
+   if(existsSync('账本.sqlite')){
+    const db=new DatabaseSync('账本.sqlite',{readOnly:true})
+    let row
+    try{
+     const hash=createHash('sha256').update(b.ref).digest('hex')
+     row=db.prepare("SELECT id FROM items WHERE removed=0 AND json_extract(data,'$.ref')=?").get(hash)
+    }finally{db.close()}
+    if(row)ledger('remove',{id:row.id})
+   }
+   return end(200,{ok:true})
+  }
   if(!Number.isSafeInteger(b.id)||b.id<=0||!['edit','remove'].includes(b.op||'edit'))throw Error()
   if(b.op==='remove'){const [r]=ledger('remove',{id:b.id});return end(200,{ok:true,result:r})}
   const input={id:b.id}
@@ -151,7 +165,7 @@ function serve(req,res){
  if(!Array.isArray(batch)||batch.length>30)throw Error()
  const input=batch.map(({ref,date,time,merchant,category,type,channel,amount,note,project,reimbursable,confirmDistinct})=>{
  if(typeof ref!=='string'||!/^[a-f0-9-]{36}$/.test(ref))throw Error()
- return {ref,date,time,merchant,category,reimbursable:reimbursable===true,type:type||'支出',channel,amount,note:typeof note==='string'?note.slice(0,200):'手机记账',project:typeof project==='string'?project:'',confirmDistinct:confirmDistinct===true}
+ return {ref,date,time,merchant,category,reimbursable:reimbursable===true,type:type||'支出',channel,amount,note:typeof note==='string'?note:'手机记账',project:typeof project==='string'?project:'',confirmDistinct:confirmDistinct===true}
  })
  if(!input.length)return end(200,[])
  const result=add(input)

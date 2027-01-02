@@ -364,6 +364,7 @@ abstract class Screen extends Activity{
  // Stage the real page above the touch target. Commit it only on release.
  ValueAnimator pressAnimator;
  View heldButton;
+ boolean refreshAfterPress;
  EntryPage staged;
  LinearLayout stagedCol;
  float pressX,pressY,startX,startY;
@@ -397,6 +398,13 @@ abstract class Screen extends Activity{
  }
  void stopPress(boolean retract){
   heldButton=null;touchOrigin.set(-1,-1);
+  if(refreshAfterPress){
+   refreshAfterPress=false;
+   EntryPage original=page;
+   if(addStep==0&&original!=null)original.post(()->{
+    if(original==page&&addStep==0&&!isDestroyed()&&db.visible)draw();
+   });
+  }
   if(pressAnimator!=null){ValueAnimator a=pressAnimator;pressAnimator=null;a.cancel();}
   if(staged==null)return;
   staged.freeze();
@@ -474,10 +482,14 @@ abstract class Screen extends Activity{
   hideSoft();addStep=0;drawPage(direction,fromNav);
  }
  @Override public boolean dispatchTouchEvent(MotionEvent event){
+  // A returning preview must not consume the next gesture.
+  if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&staged!=null&&heldButton==null)stopPress(false);
   if(heldButton!=null&&event.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN)stopPress(true);
   return closingEntry||super.dispatchTouchEvent(event);
  }
  void draw(){
+  // Keep the actual touch target attached across a background sync or review update.
+  if(heldButton!=null&&addStep==0&&lastScreenKey==screenKey()){refreshAfterPress=true;return;}
   int y=tab==3&&lastScreenKey==screenKey()&&settingsScroll!=null?settingsScroll.getScrollY():0;
   drawPage(0);
   ScrollView restored=settingsScroll;
@@ -1259,10 +1271,13 @@ abstract class Screen extends Activity{
  }
  void saveOrder(ArrayList<String> order){
   SharedPreferences.Editor edit=db.prefs.edit();
+  putOrder(edit,incomeSide(),order);edit.apply();
+ }
+ void putOrder(SharedPreferences.Editor edit,boolean income,ArrayList<String> order){
   // 首次修改支出顺序前，保留旧版本合并列表中的收入顺序。
-  if(!incomeSide()&&!db.prefs.contains("categoryOrder.in"))
+  if(!income&&!db.prefs.contains("categoryOrder.in"))
    edit.putString("categoryOrder.in",db.prefs.getString("categoryOrder","[]"));
-  edit.putString(incomeSide()?"categoryOrder.in":"categoryOrder",new JSONArray(order).toString()).apply();
+  edit.putString(income?"categoryOrder.in":"categoryOrder",new JSONArray(order).toString());
  }
  int catColor(String cat){
   cat=Topics.parent(cat);int i=Journal.index(cat);
@@ -1671,5 +1686,5 @@ abstract class Screen extends Activity{
   entrySheets.fillNoteSlot(slot,target,cat,income,white,top);
  }
  void editEntry(Entry e){entrySheets.editEntry(e);}
- public void onBackPressed(){if(heldButton!=null){stopPress(true);return;}if(closingEntry)return;if(shotsPage)closeShots();else if(addStep>0)cancelEntry();else if(selecting){selecting=false;selected.clear();selCount=null;draw();}else if(tab==1&&!filter.isEmpty()&&!subFilter.isEmpty()){if(thirdFilter.isEmpty())subFilter="";else thirdFilter="";limit=40;draw();}else if(tab==1&&!filter.isEmpty())home(1);else if(tab==3&&(editionPage||motionPage))home(3);else if(tab!=0||!query.isEmpty()||!filter.isEmpty()||!flow.equals("out"))home(0);else super.onBackPressed();}
+ public void onBackPressed(){if(staged!=null||heldButton!=null){stopPress(heldButton!=null);return;}if(closingEntry)return;if(shotsPage)closeShots();else if(addStep>0)cancelEntry();else if(selecting){selecting=false;selected.clear();selCount=null;draw();}else if(tab==1&&!filter.isEmpty()&&!subFilter.isEmpty()){if(thirdFilter.isEmpty())subFilter="";else thirdFilter="";limit=40;draw();}else if(tab==1&&!filter.isEmpty())home(1);else if(tab==3&&(editionPage||motionPage))home(3);else if(tab!=0||!query.isEmpty()||!filter.isEmpty()||!flow.equals("out"))home(0);else super.onBackPressed();}
 }

@@ -70,6 +70,47 @@ public class Sync extends JobService{
   db.getWritableDatabase().execSQL("UPDATE edits SET stamp=? WHERE pc=? AND op=? AND fields=? AND stamp=?",
     new Object[]{System.currentTimeMillis(),row[0],row[1],row[2],row[3]});
  }
+ // Mark the entire page before opening the connection. Never hold a cursor or
+ // database transaction across a network request.
+ static JSONArray prepare(Store db,java.util.List<String> ids,java.util.List<String> sent)throws Exception{
+  android.database.sqlite.SQLiteDatabase sql=db.getWritableDatabase();
+  JSONArray batch=new JSONArray();sql.beginTransactionNonExclusive();
+  try{
+   try(Cursor c=sql.rawQuery("SELECT id,data FROM entries WHERE "+Store.LOCAL_ROWS+" ORDER BY stamp LIMIT 30",null)){
+    while(c.moveToNext()){ids.add(c.getString(0));batch.put(new JSONObject(c.getString(1)));}
+   }
+   for(int i=0;i<batch.length();i++){
+    JSONObject o=batch.getJSONObject(i);
+    if(!o.has(Store.UPLOAD)){
+     o.put(Store.UPLOAD,new JSONObject());
+     sql.execSQL("UPDATE entries SET data=? WHERE id=?",new Object[]{o.toString(),ids.get(i)});
+    }
+    o.remove(Store.UPLOAD);sent.add(o.toString());
+    if(o.optString("amount").isEmpty()&&o.optLong("cents")>0)
+     o.put("amount",String.format(java.util.Locale.US,"%.2f",o.getLong("cents")/100.0));
+    o.put("confirmDistinct",true);
+   }
+   sql.setTransactionSuccessful();
+  }finally{sql.endTransaction();}
+  return batch;
+ }
+ static void withdraw(Store db,Link link)throws Exception{
+  while(true){
+   String id,ref;
+   try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,data FROM entries WHERE state='撤回中' LIMIT 1",null)){
+    if(!c.moveToFirst())return;
+    id=c.getString(0);ref=new JSONObject(c.getString(1)).getString("ref");
+   }
+   if(!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
+   String body=new JSONObject().put("ref",ref).put("op","remove").toString();
+   JSONObject response;
+   try{response=new JSONObject(link.post("/edit",body));}
+   catch(Rejected e){if(e.status==400)throw new UpgradeRequired();throw e;}
+   if(!response.optBoolean("ok"))throw new EditRejected();
+   db.getWritableDatabase().execSQL("DELETE FROM entries WHERE id=? AND state='撤回中'",new Object[]{id});
+  }
+ }
+ static final class UpgradeRequired extends Exception{}
  static boolean push(Store db,Link link)throws Exception{
   JSONObject p=link.pair;
   if(p.has("invite")){
@@ -82,16 +123,8 @@ public class Sync extends JobService{
    }
   }
   while(true){
-  JSONArray batch=new JSONArray();java.util.ArrayList<String> ids=new java.util.ArrayList<>(),sent=new java.util.ArrayList<>();
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,data FROM entries WHERE "+Store.LOCAL_ROWS+" ORDER BY stamp LIMIT 30",null)){
-   while(c.moveToNext()){
-    JSONObject o=new JSONObject(c.getString(1));sent.add(o.toString());
-    if(o.optString("amount").isEmpty()&&o.optLong("cents")>0)
-     o.put("amount",String.format(java.util.Locale.US,"%.2f",o.getLong("cents")/100.0));
-    o.put("confirmDistinct",true);
-    batch.put(o);ids.add(c.getString(0));
-   }
-  }
+  java.util.ArrayList<String> ids=new java.util.ArrayList<>(),sent=new java.util.ArrayList<>();
+  JSONArray batch=prepare(db,ids,sent);
   if(batch.length()==0)break;
   JSONArray ack=new JSONArray(link.post("/append",batch.toString()));
   if(ack.length()!=batch.length())throw new IOException();
@@ -104,13 +137,21 @@ public class Sync extends JobService{
   }
   if(batch.length()<30)break;
   }
-  // 先关闭游标再联网。逐条确认，只清理已经收到回执且此后未再编辑的版本。
-  java.util.ArrayList<Object[]> edits=new java.util.ArrayList<>();
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT pc,op,fields,stamp FROM edits ORDER BY stamp LIMIT 60",null)){
-   while(c.moveToNext())edits.add(new Object[]{c.getLong(0),c.getString(1),c.getString(2),c.getLong(3)});
+  withdraw(db,link);
+  // Freeze IDs only. Fetch current payloads in queue order; a rejected or
+  // concurrently edited item cannot starve the next page or loop indefinitely.
+  java.util.ArrayList<Long> queue=new java.util.ArrayList<>();
+  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT pc FROM edits ORDER BY stamp,pc",null)){
+   while(c.moveToNext())queue.add(c.getLong(0));
   }
   boolean rejected=false;
-  for(Object[] row:edits){
+  for(long pc:queue){
+   Object[] row;
+   try(Cursor c=db.getReadableDatabase().rawQuery("SELECT op,fields,stamp FROM edits WHERE pc=?",new String[]{""+pc})){
+    if(!c.moveToFirst())continue;
+    row=new Object[]{pc,c.getString(0),c.getString(1),c.getLong(2)};
+   }
+   if(!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
    JSONObject body=new JSONObject((String)row[2]).put("id",row[0]).put("op",row[1]);
    JSONObject r;
    try{r=new JSONObject(link.post("/edit",body.toString()));}
@@ -157,6 +198,9 @@ public class Sync extends JobService{
    }catch(Rejected e){
     if(!pair.toString().equals(db.prefs.getString("pair","")))return false;
     db.prefs.edit().putBoolean("syncFailed",true).putString("msg",e.message()).apply();return false;
+   }catch(UpgradeRequired e){
+    if(!pair.toString().equals(db.prefs.getString("pair","")))return false;
+    db.prefs.edit().putBoolean("syncFailed",true).putString("msg","有一笔删除等待确认，请更新并重启电脑同步服务后重试。").apply();return false;
    }catch(InvalidInvite e){
     if(!pair.toString().equals(db.prefs.getString("pair","")))return false;
     db.prefs.edit().putBoolean("syncFailed",true).putString("msg","邀请已过期或已被替换，请重新扫码。").apply();return false;

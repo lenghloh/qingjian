@@ -17,7 +17,10 @@ function clean(obj){
  const d=new Date(date+'T00:00:00Z')
  check(/^\d{4}-\d\d-\d\d$/.test(date)&&isFinite(d)&&d.toISOString().slice(0,10)===date,'日期无效')
  check(!time||/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(time),'时间无效')
- check([merchant,category,time,project,channel,note,ref].every(s=>typeof s==='string'&&s.length<=200)&&merchant.trim()&&category.trim(),'字段无效')
+ check([category,time,project,channel,ref].every(s=>typeof s==='string'&&s.length<=200)&&category.trim(),'字段无效')
+ // Manual bills can also use their full note as the payee. Reject oversized
+ // input rather than acknowledging a silently shortened mobile note.
+ check([merchant,note].every(s=>typeof s==='string'&&s.length<=512)&&merchant.trim(),'商户或备注无效')
  check(['支出','收入','退款','转账','还款','垫付','收回'].includes(type),'交易类型无效')
  check(/^\d{1,9}(\.\d{1,2})?$/.test(amount)&&Number(amount)>0,'金额无效')
  return {date,time,reimbursable:type==='支出'&&obj.reimbursable===true,merchant:merchant.trim(),category:category.trim(),cents:Math.round(Number(amount)*100),type,project,channel,note,ref:ref?createHash('sha256').update(ref.trim()).digest('hex'):''}
