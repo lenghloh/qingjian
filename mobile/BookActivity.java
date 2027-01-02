@@ -75,7 +75,7 @@ abstract class BookActivity extends Screen{
 
   space(col,16);txt("账单管理",17);
   LinearLayout card=layout(false);card.setBackground(cardBg(18));elevate(card,1.5f);
-  settingsRowBadge(card,"主题配色",AppTheme.labelOf(this),AppTheme.isCyrene(this),v->AppTheme.picker(this));
+  settingsRowBadge(card,"主题配色",AppTheme.labelOf(this),!AppTheme.isDefault(this),v->AppTheme.picker(this));
   addCardDivider(card);
   settingsRow(card,"月度预算",v->Budget.edit(this));
   addCardDivider(card);

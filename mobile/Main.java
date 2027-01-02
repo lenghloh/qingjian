@@ -29,7 +29,7 @@ public class Main extends BookActivity{
    choice.dialog.show();
   }else open.run();
  }
- @Override void onThemeChanged(){TodayWidget.changed(this);QuickWidget.changed(this);}
+ @Override void onThemeChanged(){AppTheme.syncLauncherIcon(this);TodayWidget.changed(this);QuickWidget.changed(this);}
  @Override void editionRow(LinearLayout card){
   settingsRow(card,"桌面小组件",v->QuickWidget.settings(this));
   addCardDivider(card);
@@ -82,6 +82,7 @@ public class Main extends BookActivity{
    runOnUiThread(()->{if(!isDestroyed()&&db.visible&&addStep==0&&tab==3&&!editionPage&&!shotsPage&&!motionPage)draw();});
  };
  protected void onCreate(Bundle b){super.onCreate(b);
+  AppTheme.syncLauncherIcon(this);
   if(db.prefs.contains("update")||db.prefs.contains("pcUpdateCheck")||db.prefs.contains("updateRetry")){
    getSystemService(NotificationManager.class).cancel(9);
    new java.io.File(getFilesDir(),"update.apk").delete();
