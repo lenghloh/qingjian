@@ -403,7 +403,10 @@ abstract class Screen extends Activity{
   a.start();
  }
  Calendar entryDate(){return tab==CALENDAR?DayBook.forEntry(month,Calendar.getInstance()):Calendar.getInstance();}
- @Override protected void onPause(){stopPress(false);super.onPause();}
+ @Override protected void onPause(){
+  if(currentList instanceof MonthList)((MonthList)currentList).resetPull();
+  stopPress(false);super.onPause();
+ }
  void bindEntry(View button){
   button.setOnClickListener(v->openEntry(v,touchOrigin));
   button.setOnTouchListener((v,e)->{
@@ -910,9 +913,8 @@ abstract class Screen extends Activity{
   pressable(more);row.addView(more,size(dp(44),dp(46)));
  }
  void ledger(LinearLayout root,boolean switched){
-  Report a=load();ListView list=tab==1?new StatsList():new ListView(this);list.setDivider(null);list.setVerticalScrollBarEnabled(false);list.setPadding(pad,dp(2),pad,dp(18));list.setClipToPadding(false);
+  Report a=load();ListView list=tab==0?new MonthList():tab==1?new StatsList():new ListView(this);list.setDivider(null);list.setVerticalScrollBarEnabled(false);list.setPadding(pad,dp(2),pad,dp(18));list.setClipToPadding(false);
   list.setSelector(android.R.color.transparent);
-  if(tab==0)attachMonthSwipe(list);
   root.addView(list,new LinearLayout.LayoutParams(-1,0,1));
   col=layout(false);
   if(tab==0){
@@ -982,46 +984,103 @@ abstract class Screen extends Activity{
   filter="";query="";flow="out";limit=40;selecting=false;selected.clear();
   draw();
  }
- void attachMonthSwipe(ListView list){
-  list.setOnTouchListener(new View.OnTouchListener(){
-   float lastY,over;
-   int dir;
-   public boolean onTouch(View v,MotionEvent ev){
-    if(selecting||addStep>0||busy)return false;
-    switch(ev.getActionMasked()){
-     case MotionEvent.ACTION_DOWN:lastY=ev.getRawY();over=0;dir=0;break;
-     case MotionEvent.ACTION_MOVE:{
-      float dy=lastY-ev.getRawY();lastY=ev.getRawY();
-      boolean atTop=!v.canScrollVertically(-1),atBottom=!v.canScrollVertically(1);
-      if(atBottom&&dy>2&&dir>=0){dir=1;over+=dy;}
-      else if(atTop&&dy<-2&&dir<=0){dir=-1;over-=dy;}
-      else if(dir!=0&&((dir==1&&dy<0)||(dir==-1&&dy>0)))over=Math.max(0,over-Math.abs(dy)*2f);
-      float shift=Math.min(dp(64),over*0.4f)*(dir==1?-1f:1f);
-      if(animEnabled())v.setTranslationY(shift);
-      break;
-     }
-     case MotionEvent.ACTION_UP:
-     case MotionEvent.ACTION_CANCEL:{
-      int step=dir;float drag=over;
-      over=0;dir=0;
-      // 触发距离：至少三分之一屏高
-      float need=Math.max(dp(110),v.getResources().getDisplayMetrics().heightPixels/3f);
-      if(ev.getActionMasked()==MotionEvent.ACTION_UP&&step!=0&&drag>need){
-       if(!animEnabled()){v.setTranslationY(0);stepMonth(step);return true;}
-       // 松手：当前月份朝手指方向滑出，新月份从另一侧滑入
-       v.animate().cancel();
-       v.animate().translationY((step==1?-1f:1f)*dp(64)).alpha(0f).setDuration(150).setInterpolator(EASE_OUT)
-        .withEndAction(()->{if(currentList==list&&tab==0&&addStep==0){monthAnimDir=step;stepMonth(step);}}).start();
-      }else if(!animEnabled()){v.setTranslationY(0);v.setAlpha(1);}
-      else{
-       v.animate().translationY(0f).alpha(1f).setDuration(190).setInterpolator(EASE_OUT).start();
-      }
-      break;
-     }
+ // Observe DOWN before any clickable child can consume it. Never accumulate MOVE deltas.
+ final class MonthList extends ListView{
+  final int slop=Math.max(dp(18),ViewConfiguration.get(Screen.this).getScaledTouchSlop()*2);
+  final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
+  float startX,startY,progress;
+  int pointer=-1,step;
+  boolean top,bottom,claimed;
+  String target="";
+  ValueAnimator settle;
+  MonthList(){super(Screen.this);setOverScrollMode(OVER_SCROLL_NEVER);}
+  float threshold(){return Math.max(dp(110),getResources().getDisplayMetrics().heightPixels/3f);}
+  boolean available(){return currentList==this&&tab==0&&!selecting&&addStep==0&&!busy;}
+  void resetPull(){
+   if(settle!=null){settle.cancel();settle=null;}
+   pointer=-1;step=0;claimed=false;progress=0;invalidate();
+  }
+  void retract(){
+   pointer=-1;
+   if(progress<=0||!animEnabled()){resetPull();return;}
+   settle=ValueAnimator.ofFloat(progress,0);
+   settle.setDuration(160);settle.setInterpolator(EASE_OUT);
+   settle.addUpdateListener(v->{progress=(float)v.getAnimatedValue();invalidate();});
+   settle.start();
+  }
+  @Override protected void onDetachedFromWindow(){resetPull();super.onDetachedFromWindow();}
+  @Override public boolean dispatchTouchEvent(MotionEvent e){
+   int action=e.getActionMasked();
+   if(action==MotionEvent.ACTION_DOWN){
+    resetPull();
+    if(available()){
+     startX=e.getRawX();startY=e.getRawY();pointer=e.getPointerId(0);
+     top=!canScrollVertically(-1);bottom=!canScrollVertically(1);
     }
-    return false;
+    return super.dispatchTouchEvent(e);
    }
-  });
+   if(pointer<0)return claimed||super.dispatchTouchEvent(e);
+   if(action==MotionEvent.ACTION_CANCEL||e.getPointerCount()!=1||e.getPointerId(0)!=pointer||!available()){
+    boolean consumed=claimed;
+    if(consumed)retract();else pointer=-1;
+    return consumed||super.dispatchTouchEvent(e);
+   }
+   float dx=Math.abs(e.getRawX()-startX),dy=e.getRawY()-startY;
+   if(action==MotionEvent.ACTION_MOVE&&!claimed&&Math.max(dx,Math.abs(dy))>slop){
+    int dir=dy>0?-1:1;
+    if(Math.abs(dy)<dx*1.5f||!(dir<0?top:bottom)||canScrollVertically(dir)){
+     pointer=-1;return super.dispatchTouchEvent(e);
+    }
+    // Cancel the row's pending click before taking over the gesture.
+    MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);
+    super.dispatchTouchEvent(cancel);cancel.recycle();
+    claimed=true;step=dir;
+    Calendar next=(Calendar)month.clone();next.set(Calendar.DAY_OF_MONTH,1);next.add(Calendar.MONTH,step);
+    target=fmt("yyyy年M月",next.getTime());
+   }
+   if(!claimed){
+    if(action==MotionEvent.ACTION_UP)pointer=-1;
+    return super.dispatchTouchEvent(e);
+   }
+   float distance=-step*dy;
+   boolean straight=distance>=dx*1.5f;
+   boolean full=progress>=1;
+   progress=straight?Math.min(1f,Math.max(0f,(distance-slop)/(threshold()-slop))):0;
+   invalidate();
+   if(action==MotionEvent.ACTION_UP){
+    if(full&&progress>=1){
+     int direction=step;resetPull();
+     monthAnimDir=animEnabled()?direction:0;stepMonth(direction);
+    }else retract();
+   }
+   return true;
+  }
+  @Override protected void dispatchDraw(Canvas canvas){
+   if(progress<=0){super.dispatchDraw(canvas);return;}
+   float gap=dp(64)*(float)Math.sqrt(progress);
+   int save=canvas.save();canvas.translate(0,-step*gap);super.dispatchDraw(canvas);canvas.restoreToCount(save);
+   // Draw in the revealed space without moving the list's touch coordinates.
+   float y=step<0?gap/2:getHeight()-gap/2;
+   float scale=Math.min(1f,gap/dp(46));
+   save=canvas.save();canvas.translate(getWidth()/2f,y);canvas.scale(scale,scale);
+   ink.setTextSize(dp(13));ink.setTypeface(Typeface.DEFAULT_BOLD);
+   float r=dp(15),x=-(ink.measureText(target)+dp(10))/2;
+   ink.setStyle(Paint.Style.STROKE);ink.setStrokeCap(Paint.Cap.ROUND);ink.setStrokeWidth(dp(3));
+   ink.setColor(MINT_DEEP);canvas.drawCircle(x,0,r,ink);
+   ink.setColor(GREEN);canvas.drawArc(x-r,-r,x+r,r,-90,360*progress,false,ink);
+   ink.setStrokeWidth(dp(2));
+   if(progress>=1){
+    canvas.drawLine(x-dp(6),0,x-dp(2),dp(4),ink);
+    canvas.drawLine(x-dp(2),dp(4),x+dp(6),-dp(4),ink);
+   }else{
+    float tip=-step*dp(6);
+    canvas.drawLine(x,-tip,x,tip,ink);
+    canvas.drawLine(x-dp(5),0,x,tip,ink);canvas.drawLine(x+dp(5),0,x,tip,ink);
+   }
+   ink.setStyle(Paint.Style.FILL);
+   canvas.drawText(target,x+r+dp(10),-(ink.ascent()+ink.descent())/2,ink);
+   canvas.restoreToCount(save);
+  }
  }
  ListView currentList;
  TextView txtHeader(String s){TextView v=label(s,18,INK,true);v.setPadding(0,dp(19),0,dp(9));return v;}

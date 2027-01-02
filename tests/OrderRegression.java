@@ -144,6 +144,38 @@ public class OrderRegression {
   }
   frames(600);
  }
+ void pullEvent(View list,int action,float x,float y){
+  long t=android.os.SystemClock.uptimeMillis();
+  MotionEvent ev=MotionEvent.obtain(t,t,action,x,y,0);
+  try{list.dispatchTouchEvent(ev);}finally{ev.recycle();}
+ }
+ @Test public void monthTouchSafety()throws Exception{
+  s.month=s.calendarFor("2020-01-01");
+  sample("tap","2020-01-01","支出","测试",1200,"11:00");
+  s.home(0);frames(350);
+  Screen.MonthList list=(Screen.MonthList)s.currentList;
+  View row=text(list,"sample");assertNotNull(row);
+  int[] l=new int[2],b=new int[2];list.getLocationOnScreen(l);row.getLocationOnScreen(b);
+  float x=b[0]-l[0]+s.dp(6),y=b[1]-l[1]+row.getHeight()/2f;
+  assertTrue(y>list.threshold());
+  pullEvent(list,0,x,y);
+  for(int i=0;i<80;i++)pullEvent(list,2,x,y+s.dp(i%2==0?5:0));
+  assertEquals(0f,list.progress,0);assertFalse(list.claimed);
+  pullEvent(list,2,x,y+s.dp(24));assertTrue(list.progress<.1f);
+  pullEvent(list,1,x,y+s.dp(24));frames(300);
+  assertEquals("2020-01",s.ym());assertEquals(0f,list.progress,.001f);
+  // Missing DOWN and cancelled pulls cannot reuse a previous gesture.
+  pullEvent(list,2,x,y);pullEvent(list,1,x,y);assertEquals("2020-01",s.ym());
+  y=s.dp(30);float drag=list.threshold();
+  pullEvent(list,0,x,y);pullEvent(list,2,x,y+drag*.6f);
+  assertTrue(list.progress>.4f&&list.progress<.7f);assertEquals("2019年12月",list.target);
+  pullEvent(list,2,x,y+drag+10);assertEquals(1f,list.progress,0);
+  pullEvent(list,2,x,y+drag*.3f);pullEvent(list,1,x,y+drag*.3f);
+  frames(300);assertEquals("2020-01",s.ym());assertEquals(0f,list.progress,.001f);
+  pullEvent(list,0,x,y);pullEvent(list,2,x+s.dp(80),y+s.dp(30));
+  pullEvent(list,2,x,y+drag+10);pullEvent(list,1,x,y+drag+10);frames(300);
+  assertEquals("2020-01",s.ym());
+ }
  @Test public void swipeMonthWithAndWithoutAnimation(){
   try{
    for(int mode:new int[]{1,0}){
