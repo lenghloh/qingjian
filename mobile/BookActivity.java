@@ -878,7 +878,7 @@ abstract class BookActivity extends Screen{
   final TextView catLabel=label(Topics.parent(selCat[0]),15,INK,true);fill(catCard,catLabel);
   catCard.addView(label("更换 ›",13,GREEN,true));
   final FrameLayout draftNoteSlot=new FrameLayout(this);
-  final EditText memo=new EditText(this);
+  final PlanNote memo=new PlanNote(this,it.cat,it.memo);
   refreshNotes[0]=()->fillNoteSlot(draftNoteSlot,memo,selCat[0],isIncomeKind(selKind[0]),false,7);
   LinearLayout subs=layout(false),roles=layout(false),topic=layout(true);
   Runnable refreshSubs=()->topics.subRow(subs,selCat[0],false,n->{selCat[0]=n;refreshNotes[0].run();});
@@ -902,7 +902,7 @@ abstract class BookActivity extends Screen{
   body.addView(title);space(body,10);
 
   body.addView(label("备注",12,MUTED,true));space(body,5);
-  memo.setHint("可选，如 午饭、定金");memo.setText(it.memo);memo.setSingleLine();
+  memo.setSingleLine();
   memo.setTextSize(15);memo.setTextColor(INK);memo.setHintTextColor(Screen.MUTED);memo.setBackground(cardBg(14));memo.setPadding(dp(14),dp(11),dp(14),dp(11));
   body.addView(memo);
   fillNoteSlot(draftNoteSlot,memo,selCat[0],isIncomeKind(selKind[0]),false,7);
@@ -931,8 +931,8 @@ abstract class BookActivity extends Screen{
     it.date=fmt("yyyy-MM-dd",date.getTime());it.time=clock[0];
     it.amount=a;it.kind=selKind[0];it.reimbursable="支出".equals(it.kind)&&claim.isChecked();
     it.cat=selCat[0];it.project=Topics.encode(event[0],role[0]);
-    it.title=title.getText().toString().trim().isEmpty()?it.cat:title.getText().toString().trim();
-    it.memo=memo.getText().toString().trim();
+    it.title=title.getText().toString().trim().isEmpty()?Topics.leaf(it.cat):title.getText().toString().trim();
+    it.memo=memo.value();
     if(it.title.length()>80)it.title=it.title.substring(0,80);
     hideSoft();dlg[0].dismiss();done.run();
    }catch(Exception ex){say("内容太长");}
@@ -1009,7 +1009,7 @@ abstract class BookActivity extends Screen{
    card.addView(categoryIcon,size(dp(38),dp(38)));
 
    LinearLayout mid=layout(false);mid.setPadding(dp(10),0,dp(8),0);
-   final TextView title=label(it.title,15,INK,true);fit(title);
+   final TextView title=label(Topics.title(it.cat,it.title,it.memo),15,INK,true);fit(title);
    mid.addView(title);space(mid,5);
 
    LinearLayout metaRow=layout(true);
@@ -1036,7 +1036,7 @@ abstract class BookActivity extends Screen{
 
    card.setOnClickListener(v->editDraft(it,()->{
     categoryIcon.setCat(it.cat,catColor(it.cat));
-    title.setText(it.title);
+    title.setText(Topics.title(it.cat,it.title,it.memo));
     tintCat.run();
     tm.setText(draftTimeText(it));
     boolean inc="收入".equals(it.kind)||"退款".equals(it.kind);
@@ -1084,7 +1084,7 @@ abstract class BookActivity extends Screen{
     String id=UUID.randomUUID().toString();
     String amount=String.format(Locale.US,"%.2f",cents/100.0);
     String time=it.time==null?"":it.time;
-    String noteText=it.memo==null||it.memo.isEmpty()?(it.title.equals("未标明商户")?"":it.title):it.memo;
+    String noteText=it.memo==null||it.memo.isEmpty()?(Topics.placeholder(it.title,it.cat)||Topics.leaf(it.cat).equals(it.title)?"":it.title):it.memo;
     JSONObject o=new JSONObject().put("date",it.date).put("time",time).put("merchant",it.title).put("category",it.cat).put("type",it.kind).put("amount",amount).put("cents",cents).put("channel",source).put("project",it.project).put("note",noteText).put("reimbursable",it.reimbursable).put("ref",id);
     db.insertLocal(id,o);if(n==0)first=calendarFor(it.date);n++;
    }
@@ -1108,7 +1108,7 @@ abstract class BookActivity extends Screen{
    if(cents<=0)throw new Exception();
    String id=UUID.randomUUID().toString();
    if(!Topics.supportsRole(db,cat))addRole="";
-   JSONObject o=new JSONObject().put("date",fmt("yyyy-MM-dd",day.getTime())).put("time",fmt("HH:mm:ss",day.getTime())).put("merchant",note.isEmpty()?cat:note).put("category",cat).put("type",type).put("amount",amt).put("cents",cents).put("channel","手动记账").put("reimbursable","支出".equals(type)&&addReimbursable).put("project",chosenProject(day)).put("note",note).put("ref",id);
+   JSONObject o=new JSONObject().put("date",fmt("yyyy-MM-dd",day.getTime())).put("time",fmt("HH:mm:ss",day.getTime())).put("merchant",note.isEmpty()?Topics.leaf(cat):note).put("category",cat).put("type",type).put("amount",amt).put("cents",cents).put("channel","手动记账").put("reimbursable","支出".equals(type)&&addReimbursable).put("project",chosenProject(day)).put("note",note).put("ref",id);
    db.insertLocal(id,o);
    addProject=null;addRole="";clearSubpages();clearSelection();addStep=0;addReimbursable=false;addNoteText="";addAmount="0";if(tab!=CALENDAR)tab=0;filter="";query="";flow=tab==CALENDAR?"all":"out";limit=40;month=(Calendar)day.clone();
    draw();say("已记下 "+cat+" "+money(cents));
@@ -1128,7 +1128,6 @@ abstract class BookActivity extends Screen{
  void saveNote(Entry e,String nt){
   try{
    JSONObject f=new JSONObject().put("note",nt);
-   if(e.merchant==null||e.merchant.isEmpty()||e.merchant.equals(e.note)||e.merchant.equals(e.cat()))f.put("merchant",nt.isEmpty()?e.cat():nt);
    saveEdit(e,f);
   }catch(Exception ex){say("保存失败");}
  }

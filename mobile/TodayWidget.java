@@ -43,23 +43,21 @@ public final class TodayWidget extends AppWidgetProvider {
    String cat=e.cat();
    if("收入".equals(kind)){
     income+=cents;incomeCount++;
-    addTx(kind,cat,cents,clock,merchant,memo,true);
+    addTx(kind,category,cents,clock,merchant,memo,true);
     return;
    }
    if(!e.expense())return;
    if("支出".equals(kind))count++;
    total+=e.net();
    groups.put(cat,groups.getOrDefault(cat,0L)+e.net());
-   addTx(kind,cat,cents,clock,merchant,memo,"退款".equals(kind));
+   addTx(kind,category,cents,clock,merchant,memo,"退款".equals(kind));
   }
 
-  void addTx(String kind,String cat,long cents,String clock,String merchant,String memo,boolean isInc){
+  void addTx(String kind,String category,long cents,String clock,String merchant,String memo,boolean isInc){
    Tx t=new Tx();
-   t.kind=kind;t.cat=cat;t.cents=cents;t.income=isInc;
+   t.kind=kind;t.cat=category==null||category.isEmpty()?"待分类":Topics.parent(category);t.cents=cents;t.income=isInc;
    t.time=clock!=null&&clock.length()>=5?clock.substring(0,5):"";
-   String n=memo==null?"":memo.trim();
-   String m=merchant==null?"":merchant.trim();
-   t.label=!n.isEmpty()?n:(!m.isEmpty()?m:cat);
+   t.label=Topics.title(category,merchant,memo);
    txs.add(t);
   }
 

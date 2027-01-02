@@ -1804,15 +1804,23 @@ function render() {
 
     const body = el(r, 'div', '', 'row-body')
     const titleLine = el(body, 'div', '', 'row-title-line')
-    el(titleLine, 'span', x.merchant || catBase(x.category), 'row-merchant')
-    el(titleLine, 'span', x.category || '待分类', 'row-cat-tag')
+    const path = x.category || '待分类'
+    const tags = path.split('/')
+    const leaf = tags[tags.length - 1] || '待分类'
+    const placeholder = !x.merchant || [path, tags[0], tags.join(' · '), '未标明商户', '手动记账'].includes(x.merchant)
+    const note = tags.length > 1 && [path, tags.join(' · ')].includes(x.note) ? '' : (x.note || '')
+    const title = (placeholder || x.channel === '手动记账') && note ? note : (placeholder ? leaf : x.merchant)
+    const short = tags.length > 1 && (title === leaf || title.startsWith(leaf + ' '))
+    el(titleLine, 'span', title, 'row-merchant')
+    el(titleLine, 'span', (short ? tags.slice(0, -1) : tags).join(' · '), 'row-cat-tag')
 
     const meta = el(body, 'div', '', 'row-meta')
-    if (x.note) el(meta, 'span', x.note, 'meta-note')
+    const showNote = note && note !== title
+    if (showNote) el(meta, 'span', note, 'meta-note')
     if (x.reimbursable) el(titleLine, 'span', '可报销', 'claim-badge')
     const parts = [x.channel, x.project, '#' + x.id].filter(Boolean)
     parts.forEach((part, idx) => {
-      if (idx > 0 || x.note) el(meta, 'span', '·', 'meta-sep')
+      if (idx > 0 || showNote) el(meta, 'span', '·', 'meta-sep')
       el(meta, 'span', part)
     })
 

@@ -21,6 +21,50 @@ final class Topics {
   return path==null||path.isEmpty()?Collections.emptyList():Arrays.asList(path.split("/",-1));
  }
  static String display(String path){return path==null?"":path.replace("/",SEP);}
+ static String leaf(String path){
+  String value=path==null?"":path.substring(path.lastIndexOf('/')+1).trim();
+  return value.isEmpty()?"待分类":value;
+ }
+ static boolean placeholder(String value,String path){
+  if(value==null||value.trim().isEmpty())return true;
+  String t=value.trim();
+  return "未标明商户".equals(t)||"手动记账".equals(t)||t.equals(parent(path))
+    ||t.equals(path)||(path!=null&&t.equals(display(path)));
+ }
+ // Older manual entries used the whole category path as the merchant or memo.
+ static String memo(String path,String raw){
+  String t=raw==null?"":raw.trim();
+  return path!=null&&path.contains("/")&&(t.equals(path)||t.equals(display(path)))?"":t;
+ }
+ static String title(String path,String merchant,String raw){
+  String note=memo(path,raw);
+  if(!note.isEmpty())return note;
+  return placeholder(merchant,path)?leaf(path):merchant.trim();
+ }
+ // A manual entry has no separate payee field. Refresh only its generated
+ // merchant when a note is cleared or a category changes. Never rename a real payee.
+ static JSONObject editLabels(JSONObject old,JSONObject patch)throws JSONException{
+  if(old==null||patch.has("merchant")||(!patch.has("category")&&!patch.has("note")))return patch;
+  String path=old.optString("category"),merchant=old.optString("merchant"),before=old.optString("note");
+  boolean manual="手动记账".equals(old.optString("channel"));
+  boolean pathAsName=path.contains("/")&&(merchant.equals(path)||merchant.equals(display(path)));
+  if(!pathAsName&&!(manual&&(placeholder(merchant,path)||merchant.equals(leaf(path))||merchant.equals(before))))return patch;
+  String next=patch.optString("category",path);
+  String note=patch.optString("note",memo(path,before));
+  String label=manual&&!note.isEmpty()?note:leaf(next);
+  boolean clear=!patch.has("note")&&note.isEmpty()&&!before.isEmpty();
+  if(merchant.equals(label)&&!clear)return patch;
+  // A batch can share its patch between rows.
+  JSONObject out=new JSONObject(patch.toString()).put("merchant",label);
+  if(clear)out.put("note","");
+  return out;
+ }
+ static String badge(String path,String title){
+  if(path==null||path.isEmpty())return "待分类";
+  int end=path.lastIndexOf('/');
+  if(end>0&&(title.equals(leaf(path))||title.startsWith(leaf(path)+" ")))return display(path.substring(0,end));
+  return display(path);
+ }
  static String level(String path,int index){
   List<String> parts=segments(path);
   return parts.size()>index?parts.get(index):"";
@@ -721,8 +765,8 @@ final class Topics {
    int end=Math.min(book.rows.size(),at[0]+40);
    while(at[0]<end){
     Entry e=book.rows.get(at[0]++);LinearLayout line=u.layout(true);line.setPadding(0,u.dp(10),0,u.dp(10));
-    LinearLayout title=u.layout(false);title.addView(u.label(e.note.isEmpty()?e.merchant:e.note,14,INK,true));
-    title.addView(u.label(e.date+" · "+display(e.category)+(e.reimbursable?" · 报销":""),12,MUTED,false));
+    LinearLayout title=u.layout(false);title.addView(u.label(e.title(),14,INK,true));
+    title.addView(u.label(e.date+" · "+badge(e.category,e.title())+(e.reimbursable?" · 报销":""),12,MUTED,false));
     u.fill(line,title);line.addView(u.num(u.label(e.kind+" "+u.money(e.cents),14,e.income()?GREEN:SPENT_TEXT,true)));
     line.setOnClickListener(v->{p.dialog.dismiss();u.entrySheets.editEntry(e);});rows.addView(line);
    }

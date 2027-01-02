@@ -100,6 +100,16 @@ try{
   assert.equal(echo.rows[0].reimbursable,true)
   cursor=echo.next
  }
+ // Readable tier notes need no new protocol fields. Clearing the tier keeps the full category.
+ for(const note of ['ChatGPT Pro · 月付','']){
+  const category='学习科研/AI/ChatGPT',merchant=note||'ChatGPT'
+  assert.equal((await post({id:pcId,op:'edit',merchant,category,note},phone,'/edit'))[1].ok,true)
+  const echo=await changes(cursor)
+  assert.equal(echo.rows[0].category,category)
+  assert.equal(echo.rows[0].merchant,merchant)
+  assert.equal(echo.rows[0].note,note)
+  cursor=echo.next
+ }
  // Changes to a Cos role and a date event round-trip separately, including a return to a plain category.
  for(const [category,project] of [['Cosplay/假发','20240229 · 测试角色'],['交通/公交','20240229']]){
   assert.equal((await post({id:pcId,op:'edit',project,category},phone,'/edit'))[1].ok,true)

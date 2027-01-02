@@ -117,6 +117,7 @@ class Store extends LocalStore{
      if(!remove)merged=new JSONObject(c.getString(1));
     }
    }
+   if(!remove&&fields!=null&&(fields.has("category")||fields.has("note")))fields=Topics.editLabels(mirrorRow(pc),fields);
    if(!remove&&fields!=null)for(Iterator<String> it=fields.keys();it.hasNext();){
     String k=it.next();merged.put(k,fields.get(k));
    }

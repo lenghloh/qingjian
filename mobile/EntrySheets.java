@@ -71,13 +71,21 @@ final class EntrySheets {
    ui.applyBatchEdit(nt,date[0],cat[0],income[0],project[0],role[0]);
   });d.show();
  }
- View noteSuggestions(final EditText target,String cat,boolean incomeSide,final boolean onWhite){
+ View noteSuggestions(final PlanNote target,String cat,boolean incomeSide,final boolean onWhite){
   final ArrayList<String> notes=ui.frequentNotes(cat,incomeSide,10);
-  if(notes.isEmpty())return null;
+  target.bind(cat,incomeSide);
+  if(notes.isEmpty()&&target.product.isEmpty())return null;
   HorizontalScrollView hs=new HorizontalScrollView(ui);
   hs.setHorizontalScrollBarEnabled(false);
   hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
-  LinearLayout row=ui.layout(true);
+  LinearLayout content=ui.layout(true);
+  if(!target.product.isEmpty()){
+   LinearLayout plans=ui.layout(true);content.addView(plans);target.render(plans);
+   if(!notes.isEmpty())ui.space(content,8);
+  }
+  hs.addView(content,ui.size(-2,-2));
+  if(notes.isEmpty())return hs;
+  LinearLayout row=ui.layout(true);content.addView(row);
   row.setPadding(ui.dp(1),ui.dp(1),ui.dp(1),ui.dp(1));
   final ArrayList<TextView> pills=new ArrayList<>();
   final Runnable syncActive=()->{
@@ -109,7 +117,7 @@ final class EntrySheets {
      if(index>0)row.removeViewAt(row.indexOfChild(pill)-1);
      else if(pills.size()>1)row.removeViewAt(1);
      row.removeView(pill);pills.remove(index);notes.remove(index);
-     if(pills.isEmpty())hs.setVisibility(View.GONE);
+     if(pills.isEmpty()&&target.product.isEmpty())hs.setVisibility(View.GONE);
     });
     return true;
    });
@@ -127,10 +135,9 @@ final class EntrySheets {
    public void onViewDetachedFromWindow(View v){target.removeTextChangedListener(watcher);}
   });
   syncActive.run();
-  hs.addView(row,ui.size(-2,-2));
   return hs;
  }
- void fillNoteSlot(FrameLayout slot,EditText target,String cat,boolean incomeSide,boolean onWhite,int topPadDp){
+ void fillNoteSlot(FrameLayout slot,PlanNote target,String cat,boolean incomeSide,boolean onWhite,int topPadDp){
   slot.removeAllViews();
   View bar=noteSuggestions(target,cat,incomeSide,onWhite);
   if(bar==null){slot.setVisibility(View.GONE);return;}
@@ -139,16 +146,14 @@ final class EntrySheets {
   slot.addView(bar,new FrameLayout.LayoutParams(-1,-2));
  }
  void quickNote(Entry e){
-  EditText input=new EditText(ui);
-  String init=e.note==null?"":e.note.trim();
-  if(init.isEmpty()&&e.merchant!=null){String mg=e.merchant.trim();if(!mg.isEmpty()&&!mg.equals(e.cat()))init=mg;}
-  input.setText(init);input.setHint("备注");input.setSingleLine(true);input.setTextSize(16);input.setTextColor(INK);input.setHintTextColor(Screen.MUTED);input.setBackground(ui.box(WHITE,12));input.setPadding(ui.pad,ui.dp(12),ui.pad,ui.dp(12));
+  PlanNote input=new PlanNote(ui,e.category,e.note);
+  input.setSingleLine(true);input.setTextSize(16);input.setTextColor(INK);input.setHintTextColor(Screen.MUTED);input.setBackground(ui.box(WHITE,12));input.setPadding(ui.pad,ui.dp(12),ui.pad,ui.dp(12));
   LinearLayout wrap=ui.layout(false);wrap.setPadding(ui.dp(20),ui.dp(8),ui.dp(20),ui.dp(2));wrap.addView(input,ui.size(-1,-2));
   View quickNotes=noteSuggestions(input,e.category,isIncomeKind(e.kind),true);
   if(quickNotes!=null){ui.space(wrap,8);wrap.addView(quickNotes,ui.size(-1,-2));}
   Sheet panel=new Sheet(ui,"修改备注",e.cat()+" · "+ui.money(e.cents),wrap);
   panel.action("清空",false,()->ui.m().saveNote(e,""));
-  panel.action("保存",true,()->ui.m().saveNote(e,input.getText().toString().trim()));
+  panel.action("保存",true,()->ui.m().saveNote(e,input.value()));
   panel.dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
   input.requestFocus();input.setSelection(input.length());panel.dialog.show();
  }
@@ -168,7 +173,7 @@ final class EntrySheets {
   // 备注
   LinearLayout nr=ui.layout(true);nr.setGravity(Gravity.CENTER_VERTICAL);
   nr.addView(ui.label("备注",14,SUB,true),ui.size(ui.dp(40),-2));
-  EditText note=new EditText(ui);note.setHint("备注");note.setText(e.note==null?"":e.note);note.setSingleLine(true);note.setTextSize(15);note.setTextColor(INK);note.setHintTextColor(Screen.MUTED);note.setBackground(ui.box(WHITE,12));note.setPadding(ui.dp(10),ui.dp(11),ui.dp(10),ui.dp(11));
+  PlanNote note=new PlanNote(ui,e.category,e.note);note.setSingleLine(true);note.setTextSize(15);note.setTextColor(INK);note.setHintTextColor(Screen.MUTED);note.setBackground(ui.box(WHITE,12));note.setPadding(ui.dp(10),ui.dp(11),ui.dp(10),ui.dp(11));
   LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(0,-2,1);nlp.leftMargin=ui.dp(8);nr.addView(note,nlp);
   body.addView(nr);
   final FrameLayout noteSlot=new FrameLayout(ui);
@@ -217,7 +222,7 @@ final class EntrySheets {
   Dialog d=panel.dialog;
   panel.action("删除",false,()->confirmDelete(e));
   panel.button("保存",true).setOnClickListener(v->{
-   String a=amt.getText().toString().trim(),nt=note.getText().toString().trim();
+   String a=amt.getText().toString().trim(),nt=note.value();
    if(!a.matches("[0-9]{1,9}(\\.[0-9]{1,2})?")||Double.parseDouble(a)<=0){ui.say("请检查金额");return;}
    try{
     JSONObject f=new JSONObject().put("note",nt).put("project",Topics.encode(event[0],role[0])).put("category",sel[0]).put("type",selType[0]).put("amount",a).put("date",ui.fmt("yyyy-MM-dd",day.getTime())).put("time",clock[0]);
@@ -227,6 +232,6 @@ final class EntrySheets {
   });d.show();
  }
  void confirmDelete(Entry e){
-  Sheet.confirm(ui,"删除这笔记录？",e.kind+"  "+ui.money(e.cents)+"  "+e.merchant+"\n"+(e.local()?"删除后不可恢复。":ui.m().deletionWarning(true)),"删除",()->ui.m().deleteEntry(e));
+  Sheet.confirm(ui,"删除这笔记录？",e.kind+"  "+ui.money(e.cents)+"  "+e.title()+"\n"+(e.local()?"删除后不可恢复。":ui.m().deletionWarning(true)),"删除",()->ui.m().deleteEntry(e));
  }
 }

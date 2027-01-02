@@ -56,7 +56,7 @@ abstract class Screen extends Activity{
  String chosenEvent(Calendar day){return addProject==null?Topics.activeFor(db,fmt("yyyy-MM-dd",day.getTime())):addProject;}
  String chosenProject(){return chosenProject(addDate);}
  String chosenProject(Calendar day){return Topics.encode(chosenEvent(day),addRole);}
- int addStep=0;String addCat="",addType="支出",addAmount="0",addNoteText="";Calendar addDate=Calendar.getInstance();EditText addNote;TextView addAmountView;
+ int addStep=0;String addCat="",addType="支出",addAmount="0",addNoteText="";Calendar addDate=Calendar.getInstance();PlanNote addNote;String addNotePath="";TextView addAmountView;
  static int INK=0xff122b27,SUB=0xff4b635e,MUTED=0xff566e69,GREEN=0xff0d6b5d,GREEN_DARK=0xff0a594d,MINT=0xffe4f4ee,MINT_DEEP=0xffd0ebe1,LIME=0xffd4fba8,BG=0xfff4f7f5,SUBTLE=0xffedf3f0,LINE=0xffe1ebe6,SPENT=0xffc85d2c,SPENT_TEXT=0xff9a4018,SPENT_BG=0xfffdf1ea;
  static int HERO_START=0xff0a463e,HERO_MID=0xff0d5b4f,HERO_END=0xff126c5d,HERO_SHADE=0x30012f29,HERO_SUB=0xffe0f3ec;
  static final int WHITE=Color.WHITE;
@@ -651,7 +651,7 @@ abstract class Screen extends Activity{
   TextView change=chip("重选分类",v->{hideSoft();addStep=1;draw();});
   change.setBackground(pressFillBg(MINT,0x220d6b5d,15));change.setMinHeight(dp(52));bar.addView(change);space(bar,10);
   TextView save=label("记下这笔",16,WHITE,true);save.setGravity(Gravity.CENTER);save.setBackground(pressFillBg(GREEN,0x33ffffff,15));elevate(save,2f);save.setMinHeight(dp(52));
-  save.setOnClickListener(v->{hideSoft();addNoteText=addNote.getText().toString();
+  save.setOnClickListener(v->{hideSoft();addNoteText=addNote.value();
    m().saveQuick(addType,addCat,addAmount,addNoteText.trim(),addDate);});
   pressable(save);fill(bar,save);
   root.addView(bar,size(-1,-2));
@@ -787,13 +787,15 @@ abstract class Screen extends Activity{
   });panel.addView(subRow);
   topics.roleRow(roleRow,addCat,addRole,r->addRole=r);panel.addView(roleRow);
   LinearLayout note=layout(true);note.addView(new Icons.Glyph(this,"pencil",GREEN),size(dp(19),dp(19)));space(note,9);
-  addNote=new EditText(this);addNote.setHint("添加备注");addNote.setContentDescription("备注");addNote.setText(addNoteText);
+  addNote=new PlanNote(this,addNotePath,addNoteText);
+  addNote.setContentDescription("备注");
   addNote.setSingleLine(true);addNote.setTextSize(16);addNote.setTextColor(INK);addNote.setHintTextColor(MUTED);
   addNote.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
   addNote.setBackground(null);addNote.setPadding(0,0,0,0);addNote.setMinHeight(dp(small?48:54));fill(note,addNote);
+  addNote.onChange=()->{addNoteText=addNote.value();addNotePath=addCat;};
   addNote.addTextChangedListener(new TextWatcher(){
    public void beforeTextChanged(CharSequence s,int a,int b,int c){}
-   public void onTextChanged(CharSequence s,int a,int b,int c){addNoteText=s.toString();}
+   public void onTextChanged(CharSequence s,int a,int b,int c){addNote.onChange.run();}
    public void afterTextChanged(Editable s){}
   });
   CheckBox claim=reimbursementBox(addReimbursable,addType);
@@ -869,6 +871,7 @@ abstract class Screen extends Activity{
  static class Entry{
   String date,time,merchant,category,kind,channel,note,project,id,localId;
   long pc,cents;boolean reimbursable;
+  String title(){return Topics.title(category,merchant,note);}
   String cat(){return category==null||category.isEmpty()?"待分类":category.split("/",2)[0];}
   boolean expense(){return kind.equals("支出")||kind.equals("退款");}
   boolean income(){return kind.equals("收入")||kind.equals("退款")||kind.equals("收回");}
@@ -1424,6 +1427,7 @@ abstract class Screen extends Activity{
    else{
     if(batch!=null)fields=batch.forRow(data.optString("project"),data.optString("type","支出"),data.optString("date"),data.optString("category"));
     if(batch!=null&&fields.length()==0)return false;
+    fields=Topics.editLabels(data,fields);
     for(Iterator<String> it=fields.keys();it.hasNext();){
      String k=it.next();data.put(k,fields.get(k));
     }
@@ -1545,14 +1549,10 @@ abstract class Screen extends Activity{
    }
    String cat=e.cat();
    v.badge.setCat(cat,catColor(cat));
-   String noteText=e.note==null?"":e.note.trim();
-   String merch=e.merchant==null?"":e.merchant.trim();
-   boolean fromMerchant=noteText.isEmpty()&&!merch.isEmpty()&&!merch.equals(cat)&&!merch.equals(e.category);
-   // 备注大字在上，分类小字在下
-   v.title.setText(noteText.isEmpty()?(fromMerchant?merch:"加备注"):noteText);
-   v.title.setTextColor(noteText.isEmpty()&&!fromMerchant?MUTED:INK);
+   String title=e.title();
+   v.title.setText(title);v.title.setTextColor(INK);
    int cCol=catColor(cat);
-   v.note.setText(e.category==null||e.category.isEmpty()?cat:Topics.display(e.category));v.claim.setVisibility(e.reimbursable?View.VISIBLE:View.GONE);
+   v.note.setText(Topics.badge(e.category,title));v.claim.setVisibility(e.reimbursable?View.VISIBLE:View.GONE);
    v.note.setTextColor(Icons.blend(cCol,0xff122b27,0.16f));
    v.note.setBackground(box(Icons.blend(cCol,0xffffffff,0.84f),8));
   boolean plus=e.income();
@@ -1623,7 +1623,8 @@ abstract class Screen extends Activity{
   final HashMap<String,Integer> catScore=new HashMap<>();
   final String targetCat=cat==null?"":cat.split("/",2)[0].trim();
   if(targetCat.isEmpty())return new ArrayList<>();
-  Set<String> labels=Topics.noteLabels(db,cat);
+  Set<String> labels=Topics.noteLabels(db,cat),plans=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+  PlanNote.excludePlans(db,targetCat,plans);
   Set<String> hidden=db.prefs.getStringSet("hiddenNotes",Collections.emptySet());
   final int[] idx={0};
   java.util.function.BiConsumer<String,String> record=(rawKind,rawNote)->{
@@ -1632,6 +1633,10 @@ abstract class Screen extends Activity{
    String n=rawNote.trim();
    if(n.isEmpty()||n.length()>18||"未标明商户".equals(n)||"手动记账".equals(n))return;
    if(labels.contains(n)||hidden.contains(noteKey(targetCat,incomeSide,n)))return;
+   if(!plans.isEmpty()){
+    int split=n.indexOf(Topics.SEP);
+    if(plans.contains(split<0?n:n.substring(0,split)))return;
+   }
    int recency=Math.max(1,24-idx[0]/14);
    idx[0]++;
    catScore.put(n,catScore.getOrDefault(n,0)+50+recency);
@@ -1661,7 +1666,7 @@ abstract class Screen extends Activity{
   return cat.split("/",2)[0].trim()+"|"+(income?"收入":"支出")+"|"+note;
  }
  final EntrySheets entrySheets=new EntrySheets(this);
- void fillNoteSlot(FrameLayout slot,EditText target,String cat,boolean income,boolean white,int top){
+ void fillNoteSlot(FrameLayout slot,PlanNote target,String cat,boolean income,boolean white,int top){
   entrySheets.fillNoteSlot(slot,target,cat,income,white,top);
  }
  void editEntry(Entry e){entrySheets.editEntry(e);}

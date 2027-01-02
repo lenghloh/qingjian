@@ -1029,6 +1029,80 @@ public class OrderRegression {
   }
   assertEquals("自设",s.addCat);assertTrue(Topics.subs(s.db,"自设").isEmpty());
  }
+ @Test public void leafTitleAcrossViews()throws Exception{
+  String path="学习科研/AI/ChatGPT";
+  s.saveQuick("支出",path,"21","",java.util.Calendar.getInstance());frames(220);
+  Screen.Entry bill=s.load().list.get(0);
+  assertEquals("ChatGPT",bill.title());assertEquals("",bill.note);assertEquals("ChatGPT",bill.merchant);
+  assertEquals(path,bill.category);assertEquals("学习科研 · AI",Topics.badge(path,bill.title()));
+  assertTrue(SearchPanel.matches(bill,path));assertTrue(SearchPanel.matches(bill,"ChatGPT"));
+  for(int tab:new int[]{0,Screen.CALENDAR,1}){
+   s.home(tab);
+   if(tab==1){
+    s.filter="学习科研";s.draw();tap(text(s.col,"AI "+s.money(2100)));tap(text(s.col,"ChatGPT "+s.money(2100)));
+    assertEquals("ChatGPT",s.thirdFilter);assertEquals(2100L,(long)s.load().thirds.get("ChatGPT"));
+   }
+   Screen.Report r=s.load();assertEquals(1,r.list.size());
+   View row=s.new Transactions(r).getView(0,null,null);
+   assertNotNull(text(row,"ChatGPT"));assertNotNull(text(row,"学习科研 · AI"));assertNull(text(row,"加备注"));
+  }
+  assertEquals("午饭",Topics.title("餐饮/午饭","餐饮",""));
+  assertEquals("午饭",Topics.title("餐饮/午饭","餐饮/午饭","餐饮/午饭"));
+  assertEquals("打车",Topics.title("交通/打车","未标明商户",""));
+  assertEquals("假发",Topics.title("cos/假发","",""));
+  assertEquals("工资",Topics.title("工资","工资",""));
+  assertEquals("餐厅甲",Topics.title("餐饮/午饭","餐厅甲",""));
+  assertEquals("聚会",Topics.title("餐饮/午饭","餐厅甲","聚会"));
+  TodayWidget.Summary widget=new TodayWidget.Summary();
+  widget.add("支出",path,800,"12:00",path,"");
+  assertEquals("ChatGPT",widget.txs.get(0).label);assertEquals("学习科研",widget.txs.get(0).cat);
+ }
+ @Test public void selectPlanAndKeepFreeText()throws Exception{
+  s.addStep=2;s.addCat="学习科研";s.addAmount="22";s.draw();frames(180);assertNull(text(s.col,"档位"));
+  tap(text(s.col,"AI"));assertNull(text(s.col,"档位"));
+  tap(text(s.col,"ChatGPT"));assertEquals("留空显示 ChatGPT",s.addNote.getHint());
+  tap(text(s.col,"Pro"));assertEquals("ChatGPT Pro",s.addNoteText);
+  s.addNote.setText("月付");tap(text(s.col,"Plus"));assertEquals("ChatGPT Plus · 月付",s.addNoteText);
+  s.draw();frames(200);assertEquals("月付",s.addNote.getText().toString());assertTrue(text(s.col,"Plus").isSelected());
+  tap(text(s.col,"Plus"));assertEquals("月付",s.addNoteText);
+  tap(text(s.col,"Pro"));tap(text(s.col,"Gemini"));assertEquals("月付",s.addNoteText);
+  assertFalse(text(s.col,"Pro").isSelected());assertNotNull(text(s.col,"Ultra"));
+  tap(text(s.col,"ChatGPT"));tap(text(s.col,"Pro"));tap(text(s.page,"记下这笔"));
+  Screen.Entry bill=s.load().list.get(0);assertEquals("ChatGPT Pro · 月付",bill.title());
+  assertEquals("学习科研/AI/ChatGPT",bill.category);assertTrue(SearchPanel.matches(bill,"ChatGPT Pro"));
+  assertEquals(2200,s.load().cost);assertTrue(s.frequentNotes("学习科研/AI/Claude",false,10).isEmpty());
+  s.entrySheets.editEntry(bill);View edit=sheetView();assertTrue(text(edit,"Pro").isSelected());
+  assertEquals("月付",find(edit,PlanNote.class,null).getText().toString());tap(text(edit,"Plus"));tap(text(edit,"保存"));
+  bill=s.load().list.get(0);assertEquals("ChatGPT Plus · 月付",bill.title());
+  s.entrySheets.quickNote(bill);tap(text(sheetView(),"清空"));
+  bill=s.load().list.get(0);assertEquals("ChatGPT",bill.title());assertEquals("",bill.note);
+ }
+ @Test public void customPlansAndDraft()throws Exception{
+  String path="软件/AI/Claude";
+  s.addStep=2;s.addCat=path;s.addAmount="11";s.draw();frames(190);tap(text(s.col,"+ 档位"));tagInput("年付");
+  assertEquals("Claude 年付",s.addNoteText);tap(text(s.page,"记下这笔"));
+  Screen.Entry bill=s.load().list.get(0);assertEquals("Claude 年付",bill.note);assertEquals(path,bill.category);
+  s.entrySheets.quickNote(bill);View edit=sheetView();assertTrue(text(edit,"年付").isSelected());
+  assertTrue(text(edit,"年付").performLongClick());tap(text(sheetView(),"移除"));assertNull(text(edit,"年付"));
+  assertEquals("Claude 年付",s.load().list.get(0).note);
+  Journal.Item item=new Journal.Item();item.cat="学习科研/AI/ChatGPT";item.title="商户甲";item.amount="16";item.memo="发票";
+  s.editDraft(item,()->{});tap(text(sheetView(),"Pro"));tap(text(sheetView(),"保存修改"));
+  assertEquals("商户甲",item.title);assertEquals("ChatGPT Pro · 发票",item.memo);
+ }
+ @Test public void historicalTitleAndMirrorEdits()throws Exception{
+  String path="学习科研/AI/ChatGPT";
+  sample("mirror",s.ym()+"-01","支出",path,1100,"12:00");
+  s.db.editMirror(98,new JSONObject().put("channel","手动记账").put("merchant",path),false);
+  s.home(0);Screen.Entry bill=s.load().list.get(0);assertEquals("ChatGPT",bill.title());
+  s.entrySheets.quickNote(bill);View edit=sheetView();assertEquals("",find(edit,EditText.class,null).getText().toString());
+  tap(text(edit,"Pro"));tap(text(edit,"保存"));
+  bill=s.load().list.get(0);assertEquals("ChatGPT Pro",bill.note);assertEquals(path,bill.category);
+  s.saveNote(bill,"");assertEquals("ChatGPT",s.db.mirrorRow(98).getString("merchant"));
+  sample("food",s.ym()+"-02","支出","餐饮/午饭",2000,"13:00");
+  s.selected.add("L:food");s.selected.add("#98");s.applyBatchEdit("",null,"交通/打车",false);
+  assertEquals("打车",s.db.mirrorRow(98).getString("merchant"));assertEquals("sample",s.db.local("food").getString("merchant"));
+  assertEquals("交通/打车",s.db.local("food").getString("category"));
+ }
  @Test public void threeLevels()throws Exception{
   s.addStep=2;s.addCat="学习科研";s.addAmount="16";s.draw();frames(180);
   tap(text(s.col,"AI"));tap(text(s.col,"Gemini"));tap(text(s.page,"记下这笔"));frames(250);

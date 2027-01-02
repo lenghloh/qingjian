@@ -82,6 +82,13 @@ public class OfflineRegression {
    assertEquals(cos,text(s.col,"+ 角色")!=null);assertEquals(cos,text(s.col,"昔涟")!=null);
   }
  }
+ @Test public void offlinePlanNotes(){
+  s.addStep=2;s.addCat="学习科研/AI/ChatGPT";s.addAmount="11";s.draw();waitMs(200);
+  tap(text(s.col,"Pro"));tap(text(s.page,"记下这笔"));
+  Screen.Entry entry=s.load().list.get(0);assertEquals("ChatGPT Pro",entry.title());
+  assertEquals("学习科研/AI/ChatGPT",entry.category);
+  s.saveNote(entry,"");assertEquals("ChatGPT",s.load().list.get(0).title());
+ }
  @Test public void offlineTopics()throws Exception{
   assertEquals(8,Topics.subs(s.db,"Cosplay").size());
   assertTrue(Topics.subs(s.db,"学习科研/AI").contains("Gemini"));
