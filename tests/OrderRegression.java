@@ -2027,7 +2027,10 @@ public class OrderRegression {
   };
   java.io.File file=new java.io.File(s.getCacheDir(),"parts.apk");
   String url=ReleaseUpdates.DIRECT+"v1.3.50/Qingjian.apk";
+  src.progress.begin(UpdateProgress.DIRECT,"1.3.50",original.length);
   src.parallel(url,file,original.length);
+  assertEquals(original.length,src.progress.snapshot().received);
+  assertEquals(100,src.progress.snapshot().percent());
   assertArrayEquals(original,java.nio.file.Files.readAllBytes(file.toPath()));
   assertTrue(requests.contains("bytes=19-99"));assertEquals(5,requests.size());
   bad[0]=true;
@@ -2048,5 +2051,102 @@ public class OrderRegression {
   java.io.File file=new java.io.File(s.getCacheDir(),"single.apk");
   src.download(new JSONObject().put("name","1.3.50").put("size",size).put("direct",true),file);
   assertEquals(size,file.length());
+ }
+
+ @Test public void updateProgressWindow(){
+  long[] clock={1000};UpdateProgress meter=new UpdateProgress(()->clock[0]);
+  meter.begin("GitHub","1.3.51",4<<20);
+  assertEquals(0,meter.snapshot().percent());
+  meter.wrote(1<<20);clock[0]+=500;
+  assertEquals(2<<20,meter.snapshot().rate);assertEquals(25,meter.snapshot().percent());
+  meter.wrote(1<<20);clock[0]+=500;
+  assertEquals(2<<20,meter.snapshot().rate);assertEquals("2.00 MB / 4.00 MB",meter.snapshot().amount());
+  clock[0]+=3000;
+  assertEquals(0,meter.snapshot().rate);assertTrue(meter.snapshot().stalled);
+  meter.wrote(512);assertFalse(meter.snapshot().stalled);
+  meter.begin(UpdateProgress.DIRECT,"1.3.51",0);
+  assertEquals(-1,meter.snapshot().percent());assertEquals(0,meter.snapshot().received);assertEquals(0,meter.snapshot().rate);
+  meter.wrote(4096);assertEquals("已下载 4.0 KB",meter.snapshot().amount());
+  meter.length(8192);assertEquals(50,meter.snapshot().percent());
+  meter.wrote(4096);meter.verify("1.3.51",false);
+  assertEquals(100,meter.snapshot().percent());assertEquals(0,meter.snapshot().rate);
+ }
+ @Test public void updateRouteRestarts()throws Exception{
+  ReleaseUpdates.Source src=new ReleaseUpdates.Source(){
+   @Override String request(String url,java.io.File file)throws java.io.IOException{
+    assertEquals(0,progress.snapshot().received);
+    assertEquals(UpdateProgress.Stage.CONNECT,progress.snapshot().stage);
+    if(url.startsWith(ReleaseUpdates.WEB)){
+     assertEquals("GitHub",progress.snapshot().channel);
+     progress.wrote(70);throw new java.net.SocketTimeoutException();
+    }
+    if(url.startsWith(ReleaseUpdates.DIRECT)){
+     assertEquals("备用直连",progress.snapshot().channel);
+     progress.wrote(5);throw new java.io.EOFException();
+    }
+    assertEquals("GitHub API",progress.snapshot().channel);
+    try(java.io.OutputStream out=new java.io.FileOutputStream(file)){
+     copyApk(new java.io.ByteArrayInputStream(new byte[100]),out);
+    }
+    return "";
+   }
+  };
+  src.download(new JSONObject().put("name","1.3.51").put("size",100).put("id",32),new java.io.File(s.getCacheDir(),"route.apk"));
+  assertEquals(100,src.progress.snapshot().received);
+  assertEquals(100,src.progress.snapshot().percent());
+ }
+ @Test public void progressFollowsCard(){
+  long[] clock={500};UpdateProgress p=new UpdateProgress(()->clock[0]);
+  s.home(3);frames(150);
+  Main.UpdateCard card=find(s.col,Main.UpdateCard.class,null);
+  assertNotNull(card);assertEquals(View.GONE,card.transfer.getVisibility());assertTrue(card.check.isEnabled());
+  try{
+   ReleaseUpdates.active.set(p);ReleaseUpdates.refreshCards();frames(80);
+   assertEquals("查询中",card.badge.getText().toString());assertFalse(card.check.isEnabled());
+   assertEquals(View.GONE,card.transfer.getVisibility());
+   p.begin("GitHub","1.3.51",8<<20);p.wrote(2<<20);clock[0]+=1000;frames(450);
+   assertSame(card,find(s.col,Main.UpdateCard.class,null));assertEquals("下载中",card.badge.getText().toString());
+   assertEquals("GitHub · 1.3.51",card.channel.getText().toString());assertEquals("25%",card.percent.getText().toString());
+   assertEquals("2.00 MB / 8.00 MB",card.amount.getText().toString());assertEquals("2.00 MB/s",card.speed.getText().toString());
+   assertEquals(250,card.bar.getProgress());
+   android.graphics.drawable.LayerDrawable track=(android.graphics.drawable.LayerDrawable)card.bar.getProgressDrawable();
+   assertEquals(2500,track.findDrawableByLayerId(android.R.id.progress).getLevel());
+   assertTrue(card.bar.getWidth()>0&&card.bar.getHeight()>0);
+   s.home(0);frames(200);assertFalse(ReleaseUpdates.listeners.contains(card));
+   p.begin("备用直连","1.3.51",8<<20);p.wrote(4<<20);clock[0]+=1000;
+   s.home(3);frames(200);card=find(s.col,Main.UpdateCard.class,null);
+   assertEquals("备用直连 · 1.3.51",card.channel.getText().toString());assertEquals("50%",card.percent.getText().toString());
+   clock[0]+=3500;frames(450);assertEquals("0 B/s",card.speed.getText().toString());
+   assertEquals("等待数据",card.badge.getText().toString());
+   p.wrote(4<<20);p.verify("1.3.51",false);frames(450);
+   assertEquals("100%",card.percent.getText().toString());assertEquals("校验中",card.badge.getText().toString());
+   assertEquals(1000,card.bar.getProgress());
+   p.verify("1.3.51",true);frames(450);assertEquals(View.GONE,card.transfer.getVisibility());
+  }finally{ReleaseUpdates.active.set(null);ReleaseUpdates.refreshCards();frames(80);}
+  assertEquals(View.GONE,card.transfer.getVisibility());assertTrue(card.check.isEnabled());
+  assertEquals("检查更新",card.check.getText().toString());
+ }
+ @Test @Config(qualifiers="w320dp-h640dp-xhdpi") public void compactDownloadPanel(){
+  long[] clock={0};UpdateProgress p=new UpdateProgress(()->clock[0]);
+  ReleaseUpdates.active.set(p);
+  try{
+   p.begin("备用直连","1.3.51",32<<20);p.wrote(16<<20);clock[0]+=1000;
+   for(AppTheme.Spec theme:AppTheme.ALL){
+    AppTheme.set(s,theme.id);s.home(3);frames(180);
+    Main.UpdateCard card=find(s.col,Main.UpdateCard.class,null);
+    assertEquals(Screen.GREEN,card.percent.getCurrentTextColor());
+    assertTrue(card.bar.getWidth()>0);assertTrue(card.bar.getWidth()<=card.getWidth());
+    for(TextView t:new TextView[]{card.channel,card.percent,card.amount,card.speed})t.setTextSize(25);
+    frames(140);
+    for(TextView t:new TextView[]{card.channel,card.percent,card.amount,card.speed}){
+     assertTrue(t.getWidth()>0);assertTrue(t.getRight()<=((View)t.getParent()).getWidth());
+     assertNotNull(t.getLayout());assertEquals(0,t.getLayout().getEllipsisCount(0));
+    }
+    assertTrue(card.speed.getTop()>=card.amount.getBottom());
+    p.begin("GitHub","1.3.51",0);p.wrote(2048);frames(420);
+    assertEquals("",card.percent.getText().toString());assertEquals("已下载 2.0 KB",card.amount.getText().toString());
+    p.begin("备用直连","1.3.51",32<<20);p.wrote(16<<20);clock[0]+=1000;
+   }
+  }finally{ReleaseUpdates.active.set(null);ReleaseUpdates.refreshCards();AppTheme.set(s,AppTheme.QINGJIAN);frames(100);}
  }
 }

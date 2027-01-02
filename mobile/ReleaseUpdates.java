@@ -23,7 +23,15 @@ public final class ReleaseUpdates extends JobService {
  static final int JOB=78,PERMISSION=79,NOTICE=78;
  static final String REPO="https://api.github.com/repos/lenghloh/qingjian";
  static final String API=REPO+"/releases/";
- static final AtomicBoolean running=new AtomicBoolean();
+ static final java.util.concurrent.atomic.AtomicReference<UpdateProgress> active=new java.util.concurrent.atomic.AtomicReference<>();
+ // Only the start/end of an update needs a notification. Visible cards sample
+ // the current counters on the UI thread; no preference writes per chunk.
+ static final CopyOnWriteArraySet<Runnable> listeners=new CopyOnWriteArraySet<>();
+ static void refreshCards(){
+  new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{
+   for(Runnable refresh:listeners)refresh.run();
+  });
+ }
  static final long INTERVAL=86400000L;
  static File apk(Store d){return new File(d.ctx.getFilesDir(),"release.apk");}
  static PackageInfo installed(Store d)throws Exception{return d.ctx.getPackageManager().getPackageInfo(d.ctx.getPackageName(),0);}
@@ -88,6 +96,15 @@ public final class ReleaseUpdates extends JobService {
   return new JSONObject().put("name",name).put("sha256",digest).put("size",size).put("direct",true);
  }
  static class Source{
+  final UpdateProgress progress=new UpdateProgress();
+  void copyApk(InputStream in,OutputStream out)throws IOException{
+   byte[] buffer=new byte[16384];int remaining=64<<20;
+   for(int n;(n=in.read(buffer))!=-1;){
+    remaining-=n;
+    if(remaining<0)throw new Problem("安装包超过大小限制，已停止更新");
+    out.write(buffer,0,n);progress.wrote(n);
+   }
+  }
   HttpsURLConnection open(URL url)throws IOException{return (HttpsURLConnection)url.openConnection();}
   String request(String address,File target)throws IOException{
    boolean latestPage=address.equals(WEB+"latest"),metadata=address.equals(API+"latest");
@@ -120,7 +137,7 @@ public final class ReleaseUpdates extends JobService {
      long length=h.getContentLengthLong();
      if(length>(64L<<20))throw new Problem("安装包超过大小限制，已停止更新");
      try(InputStream in=h.getInputStream();OutputStream out=new FileOutputStream(target)){
-      ReceiptFiles.copy(in,out,64<<20);
+      progress.length(length);copyApk(in,out);
      }catch(FileNotFoundException e){throw new Problem("无法写入安装包，请检查手机存储空间");}
      if(target.length()==0||(length>=0&&target.length()!=length))throw new EOFException();
      return "";
@@ -129,12 +146,15 @@ public final class ReleaseUpdates extends JobService {
    throw new Problem("更新地址跳转次数过多，已停止更新");
   }
   JSONObject latest(String current)throws Exception{
+   progress.query(UpdateProgress.API);
    try{return asset(new JSONObject(request(API+"latest",null)));}
    catch(Problem unsafe){throw unsafe;}
    catch(IOException|JSONException unavailable){
+    progress.query(UpdateProgress.DIRECT);
     try{return directInfo(request(DIRECT+"latest.json",null));}
     catch(Problem unsafe){throw unsafe;}
     catch(IOException|JSONException offline){/* Last resort: the normal release web page. */}
+    progress.query(UpdateProgress.GITHUB);
     String name=request(WEB+"latest",null);
     JSONObject info=new JSONObject().put("name",name);
     if(newer(name,current)){
@@ -169,7 +189,7 @@ public final class ReleaseUpdates extends JobService {
        while(start<=end&&!stop.get()){
         int n=in.read(bytes,0,(int)Math.min(bytes.length,end-start+1));
         if(n<0)throw new EOFException();
-        out.write(bytes,0,n);start+=n;
+        out.write(bytes,0,n);start+=n;progress.wrote(n);
        }
       }
      }catch(Problem|NoRanges|Status failed){throw failed;}
@@ -219,9 +239,14 @@ public final class ReleaseUpdates extends JobService {
    IOException last=null;
    for(String address:routes){
     if(address==null)continue;
+    String route=address.equals(direct)?UpdateProgress.DIRECT:address.equals(primary)?UpdateProgress.GITHUB:UpdateProgress.API;
+    progress.begin(route,name,size);
     try{
      if(address.equals(direct)&&size>=4L*1024*1024){
-      try{parallel(address,target,size);}catch(NoRanges unsupported){request(address,target);}
+      try{parallel(address,target,size);}
+      catch(NoRanges unsupported){
+       progress.begin(route,name,size);request(address,target);
+      }
      }else request(address,target);
      if(size>0&&target.length()!=size)throw new EOFException();
      return;
@@ -269,6 +294,7 @@ public final class ReleaseUpdates extends JobService {
   String name=info.getString("name");
   if(!newer(name,current))return info.optBoolean("direct")?"备用站暂未发现新版":"已是最新版本";
   if(name.equals(d.prefs.getString("ghReady",""))){
+   source.progress.verify(name,true);
    try{
     JSONObject saved=new JSONObject(d.prefs.getString("ghInfo","{}"));
     if(info.getString("sha256").equals(saved.optString("sha256"))&&Inbox.verifyFile(d,saved,apk(d)))
@@ -282,24 +308,25 @@ public final class ReleaseUpdates extends JobService {
   try{
    try{source.download(info,temp);}
    catch(Exception e){throw new Problem(failure("下载 "+name,e));}
+   source.progress.verify(name,false);
    PackageInfo p=d.ctx.getPackageManager().getPackageArchiveInfo(temp.getPath(),PackageManager.GET_SIGNATURES);
    if(p==null||!name.equals(p.versionName)||!Inbox.verifyFile(d,info.put("version",p.versionCode),temp))
     throw new Problem("安装包校验失败，已拒绝更新");
    try{Files.move(temp.toPath(),apk(d).toPath(),StandardCopyOption.REPLACE_EXISTING);}
    catch(IOException e){throw new Problem("无法保存安装包，请检查手机存储空间");}
    d.prefs.edit().putString("ghInfo",info.toString()).putString("ghReady",name).apply();
-   notifyReady(d,name);
+   notifyReady(d,name,source.progress.snapshot().channel);
    return "新版 "+name+" 已校验，点「安装更新」继续";
   }finally{temp.delete();}
  }
- static void notifyReady(Store d,String name){
+ static void notifyReady(Store d,String name,String channel){
   try{
    NotificationManager nm=d.ctx.getSystemService(NotificationManager.class);
    nm.createNotificationChannel(new NotificationChannel("updates","版本更新",NotificationManager.IMPORTANCE_DEFAULT));
    Intent open=new Intent(d.ctx,Main.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("ghInstall",true);
    PendingIntent pi=PendingIntent.getActivity(d.ctx,NOTICE,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
    nm.notify(NOTICE,new Notification.Builder(d.ctx,"updates").setSmallIcon(d.ctx.getApplicationInfo().icon)
-     .setContentTitle("青简 "+name+" 已就绪").setContentText("GitHub · 点此安装更新").setContentIntent(pi).setAutoCancel(true).build());
+     .setContentTitle("青简 "+name+" 已就绪").setContentText(channel+" · 点此安装更新").setContentIntent(pi).setAutoCancel(true).build());
   }catch(RuntimeException ignored){}
  }
  static void install(Main a){
@@ -350,23 +377,25 @@ public final class ReleaseUpdates extends JobService {
   return last<=0||last>now||now-last>=(d.prefs.getBoolean("ghFailed",false)?RETRY:INTERVAL);
  }
  static void start(Store d,Runnable finish){
-  if(!running.compareAndSet(false,true)){if(finish!=null)finish.run();return;}
+  Source source=new Source();
+  if(!active.compareAndSet(null,source.progress)){if(finish!=null)finish.run();return;}
+  refreshCards();
   new Thread(()->{
    try{
     String result;boolean failed=false;
-    try{result=check(d);}
+    try{result=check(d,source);}
     catch(Exception e){failed=true;result=e instanceof IOException&&!(e instanceof Problem)
        ?"无法读取更新文件，请检查手机存储空间":failure("校验更新",e);}
     d.prefs.edit().putString("ghStatus",result).putBoolean("ghFailed",failed)
       .putLong("ghLast",System.currentTimeMillis()).apply();
    }finally{
-    running.set(false);
+    active.compareAndSet(source.progress,null);refreshCards();
     if(finish!=null)finish.run();
    }
   },"public-release").start();
  }
  public boolean onStartJob(JobParameters p){
-  Store d=Store.get(this);if(!auto(d)||running.get())return false;
+  Store d=Store.get(this);if(!auto(d)||active.get()!=null)return false;
   start(d,()->jobFinished(p,false));return true;
  }
  public boolean onStopJob(JobParameters p){return false;}
@@ -403,11 +432,13 @@ public final class ReleaseUpdates extends JobService {
   panel.action("完成",true,null);panel.dialog.show();
  }
  static void manual(Main a){
-  start(a.db,()->a.runOnUiThread(()->{
-   if(!a.isDestroyed()&&a.db.visible&&a.tab==3&&!a.editionPage&&!a.shotsPage&&!a.motionPage&&a.addStep==0){
-    a.draw();a.say(a.db.prefs.getString("ghStatus","检查完成"));
-   }
-  }));
-  a.draw();
+  java.lang.ref.WeakReference<Main> owner=new java.lang.ref.WeakReference<>(a);
+  start(a.db,()->{
+   Main screen=owner.get();
+   if(screen!=null)screen.runOnUiThread(()->{
+    if(!screen.isDestroyed()&&screen.db.visible&&screen.tab==3&&!screen.editionPage&&!screen.shotsPage&&!screen.motionPage&&screen.addStep==0)
+     screen.say(screen.db.prefs.getString("ghStatus","检查完成"));
+   });
+  });
  }
 }

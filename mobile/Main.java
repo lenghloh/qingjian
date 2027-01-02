@@ -51,36 +51,130 @@ public class Main extends BookActivity{
   space(col,6);txt("软件更新",17);
   githubUpdateCard();
  }
- void githubUpdateCard(){
-  int cur=0;String curName="";
-  try{PackageInfo pi=getPackageManager().getPackageInfo(getPackageName(),0);cur=pi.versionCode;curName=pi.versionName==null?"":pi.versionName;}catch(Exception ignored){}
-  boolean active=ReleaseUpdates.auto(db);
-  String readyVer=db.prefs.getString("ghReady","");
-  boolean ready=!readyVer.isEmpty();
-  boolean checking=ReleaseUpdates.running.get();
-  LinearLayout card=layout(false);card.setPadding(dp(16),dp(15),dp(16),dp(15));card.setBackground(cardBg(20));elevate(card,1.5f);
-  LinearLayout h=layout(true);fill(h,label("GitHub 更新",16,INK,true));
-  h.setOnClickListener(v->ReleaseUpdates.panel(this));
-  String badge=checking?"检查中":ready?"新版 "+readyVer+" 已就绪":active?"自动更新":"手动更新";
-  TextView tag=label(badge,11,ready?WHITE:active?GREEN:MUTED,true);tag.setPadding(dp(10),dp(4),dp(10),dp(4));
-  tag.setBackground(box(ready?GREEN:active?MINT:SUBTLE,99));h.addView(tag);card.addView(h);
-  space(card,8);
-  card.addView(num(label("当前版本 "+curName+"（"+cur+"）",13,SUB,false)));
-  space(card,5);
-  String statusMsg=checking?"正在检查或下载更新…":db.prefs.getString("ghStatus","无需登录，直接从 GitHub 下载更新。账单保留在本机。");
-  TextView desc=label(statusMsg,12,MUTED,false);desc.setLineSpacing(dp(3),1f);card.addView(desc);
-  space(card,12);
-  LinearLayout btns=layout(true);
-   TextView check=label(checking?"检查中…":"检查更新",14,checking?MUTED:INK,true);check.setGravity(Gravity.CENTER);check.setPadding(0,dp(12),0,dp(12));
-   check.setBackground(checking?box(SUBTLE,13):pressFillBg(SUBTLE,0x180d6b5d,13));
-   if(!checking){check.setOnClickListener(v->ReleaseUpdates.manual(this));pressable(check);}
-   fill(btns,check);space(btns,8);
-   TextView act=label(ready?"立即安装 "+readyVer:"更新设置",14,ready?WHITE:GREEN,true);act.setGravity(Gravity.CENTER);act.setPadding(0,dp(12),0,dp(12));
-   act.setBackground(ready?pressFillBg(GREEN,0x30ffffff,13):pressFillBg(MINT,0x220d6b5d,13));
-   act.setOnClickListener(v->{if(ready)ReleaseUpdates.install(this);else ReleaseUpdates.panel(this);});pressable(act);
-   fill(btns,act);
-  card.addView(btns);
-  col.addView(card);
+ void githubUpdateCard(){col.addView(new UpdateCard());}
+
+ // A detached card never holds a timer or a reference from the update job.
+ final class UpdateCard extends LinearLayout implements Runnable{
+  final TextView badge,description,check,action,channel,percent,amount,speed;
+  final LinearLayout transfer;
+  final ProgressBar bar;
+  UpdateCard(){
+   super(Main.this);setOrientation(VERTICAL);
+   setPadding(dp(16),dp(15),dp(16),dp(15));setBackground(cardBg(20));elevate(this,1.5f);
+   LinearLayout h=Main.this.layout(true);fill(h,label("GitHub 更新",16,INK,true));
+   h.setOnClickListener(v->ReleaseUpdates.panel(Main.this));
+   badge=label("",11,GREEN,true);badge.setPadding(dp(10),dp(4),dp(10),dp(4));
+   badge.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+   h.addView(badge);addView(h);space(this,8);
+   try{
+    PackageInfo pi=ReleaseUpdates.installed(db);
+    addView(num(label("当前版本 "+pi.versionName+"（"+pi.versionCode+"）",13,SUB,false)));
+   }catch(Exception ignored){}
+   space(this,5);
+   description=label("",12,MUTED,false);description.setLineSpacing(dp(3),1f);addView(description);
+   transfer=Main.this.layout(false);addView(transfer,size(-1,-2));
+   channel=num(label("",13,INK,true));percent=num(label("",14,GREEN,true));
+   transfer.addView(metricLine(channel,percent),size(-1,-2));
+   space(transfer,8);
+   bar=new ProgressBar(Main.this,null,android.R.attr.progressBarStyleHorizontal);
+   bar.setPadding(0,0,0,0);bar.setMax(1000);
+   android.graphics.drawable.ScaleDrawable fillBar=new android.graphics.drawable.ScaleDrawable(box(GREEN,6),Gravity.START,1f,-1f);
+   android.graphics.drawable.LayerDrawable track=new android.graphics.drawable.LayerDrawable(
+     new android.graphics.drawable.Drawable[]{box(MINT,6),fillBar});
+   track.setId(0,android.R.id.background);track.setId(1,android.R.id.progress);
+   bar.setProgressDrawable(track);
+   bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GREEN));
+   bar.setContentDescription("安装包下载进度");
+   transfer.addView(bar,size(-1,dp(6)));space(transfer,8);
+   amount=num(label("",12,SUB,false));speed=num(label("",12,SUB,true));
+   transfer.addView(metricLine(amount,speed),size(-1,-2));
+   space(this,12);
+   LinearLayout btns=Main.this.layout(true);
+   check=label("检查更新",14,INK,true);action=label("更新设置",14,GREEN,true);
+   for(TextView button:new TextView[]{check,action}){
+    button.setGravity(Gravity.CENTER);button.setMinHeight(dp(46));button.setPadding(0,dp(12),0,dp(12));
+    pressable(button);
+   }
+   check.setBackground(pressFillBg(SUBTLE,0x180d6b5d,13));
+   check.setOnClickListener(v->{if(ReleaseUpdates.active.get()==null)ReleaseUpdates.manual(Main.this);});
+   action.setOnClickListener(v->{
+    if(ReleaseUpdates.active.get()==null&&!db.prefs.getString("ghReady","").isEmpty())ReleaseUpdates.install(Main.this);
+    else ReleaseUpdates.panel(Main.this);
+   });
+   fill(btns,check);space(btns,8);fill(btns,action);addView(btns);
+   bind();
+  }
+  LinearLayout metricLine(TextView left,TextView right){
+   LinearLayout line=new LinearLayout(Main.this){
+    @Override protected void onMeasure(int width,int height){
+     float textWidth=left.getPaint().measureText(left.getText().toString())+right.getPaint().measureText(right.getText().toString());
+     // Keep large type readable even when the current rate happens to be short.
+      boolean stack=Math.max(14*left.getTextSize(),textWidth+dp(12))>MeasureSpec.getSize(width);
+     int orientation=stack?VERTICAL:HORIZONTAL;
+     if(getOrientation()!=orientation){
+      setOrientation(orientation);
+      left.setLayoutParams(stack?size(-1,-2):new LinearLayout.LayoutParams(0,-2,1));
+      right.setPadding(0,stack?dp(4):0,0,0);
+     }
+     super.onMeasure(width,height);
+    }
+   };
+   line.setGravity(Gravity.CENTER_VERTICAL);fill(line,left);line.addView(right);return line;
+  }
+  void textIfChanged(TextView view,String value){
+   if(!value.contentEquals(view.getText()))view.setText(value);
+  }
+  boolean wasBusy;
+  void bind(){
+   UpdateProgress meter=ReleaseUpdates.active.get();
+   boolean busy=meter!=null;
+   if(!busy||!wasBusy){
+    String readyVer=db.prefs.getString("ghReady","");
+    boolean ready=!busy&&!readyVer.isEmpty(),auto=ReleaseUpdates.auto(db);
+    badge.setTextColor(ready?WHITE:busy||auto?GREEN_DARK:MUTED);
+    badge.setBackground(box(ready?GREEN:busy||auto?MINT:SUBTLE,99));
+    check.setEnabled(!busy);check.setTextColor(busy?SUB:INK);
+    action.setText(ready?"立即安装 "+readyVer:"更新设置");action.setTextColor(ready?WHITE:GREEN);
+    action.setBackground(ready?pressFillBg(GREEN,0x30ffffff,13):pressFillBg(MINT,0x180d6b5d,13));
+    if(!busy){
+     badge.setText(ready?"新版 "+readyVer+" 已就绪":auto?"自动更新":"手动更新");
+     transfer.setVisibility(GONE);description.setVisibility(VISIBLE);
+     description.setText(db.prefs.getString("ghStatus","无需登录，直接从 GitHub 下载更新。账单保留在本机。"));
+    }
+   }
+   wasBusy=busy;
+   if(!busy)return;
+   UpdateProgress.Snapshot p=meter.snapshot();
+   textIfChanged(badge,p.title());
+   boolean querying=p.stage==UpdateProgress.Stage.QUERY,verify=p.stage==UpdateProgress.Stage.VERIFY;
+   boolean show=!querying&&(!verify||p.received>0);
+   description.setVisibility(show?GONE:VISIBLE);transfer.setVisibility(show?VISIBLE:GONE);
+   if(!show){
+    textIfChanged(description,querying?p.channel+" · 正在查询最新版本":p.channel+" · 正在校验安装包");return;
+   }
+   textIfChanged(channel,p.channel+" · "+p.version);
+   textIfChanged(percent,p.total>0?p.percent()+"%":"");
+   boolean unknown=p.total<=0&&animEnabled();
+   if(bar.isIndeterminate()!=unknown)bar.setIndeterminate(unknown);
+   if(!unknown)bar.setProgress(p.total>0?(int)Math.min(1000,p.received*1000/p.total):0);
+   textIfChanged(amount,p.amount());
+   textIfChanged(speed,verify?"下载完成":p.received==0?"等待数据":UpdateProgress.bytes(p.rate)+"/s");
+  }
+  @Override public void run(){
+   removeCallbacks(this);
+   if(!isAttachedToWindow()||!db.visible)return;
+   bind();
+   if(wasBusy)postDelayed(this,400);
+  }
+  @Override protected void onAttachedToWindow(){
+   super.onAttachedToWindow();ReleaseUpdates.listeners.add(this);run();
+  }
+  @Override protected void onWindowVisibilityChanged(int visibility){
+   super.onWindowVisibilityChanged(visibility);if(visibility==VISIBLE)run();else removeCallbacks(this);
+  }
+  @Override protected void onDetachedFromWindow(){
+   ReleaseUpdates.listeners.remove(this);removeCallbacks(this);super.onDetachedFromWindow();
+  }
  }
  @Override boolean isEditionAction(String s){return s.startsWith("立即同步")||s.startsWith("扫码开启")||s.startsWith("恢复同步");}
  @Override boolean isDangerAction(String s){return s.startsWith("取消配对");}
