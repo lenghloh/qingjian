@@ -29,6 +29,8 @@ public class Main extends BookActivity{
    choice.dialog.show();
   }else open.run();
  }
+ @Override boolean supportsScanReview(){return true;}
+ @Override boolean themedLauncher(){return true;}
  @Override void onThemeChanged(){AppTheme.syncLauncherIcon(this);TodayWidget.changed(this);QuickWidget.changed(this);}
  String syncStatus(){
   if(!db.syncEnabled())return db.prefs.contains("pausedPair")?"已暂停":"未配对";
@@ -179,9 +181,10 @@ public class Main extends BookActivity{
   card.addView(buttons);col.addView(card);
   if(!linked&&!paused)return;
   LinearLayout options=group("连接选项");
-  settingsRowBadge(options,"内置 Tailscale",db.prefs.getBoolean("tailscaleReady",false)?"已登录":"登录",false,v->{
+  View mesh=settingsRowBadge(options,"内置 Tailscale",db.prefs.getBoolean("tailscaleReady",false)?"已登录":"登录",false,v->{
    if(!db.syncEnabled())say("请先恢复同步");else login();
   });
+  mesh.setEnabled(!busy);mesh.setAlpha(busy?.6f:1);
   fullDivider(options);
   LinearLayout mobile=layout(true);mobile.setPadding(pad,0,pad,0);mobile.setMinimumHeight(dp(56));
   fill(mobile,label("允许后台使用移动网络",15,INK,false));
@@ -231,19 +234,25 @@ public class Main extends BookActivity{
  void login(){
   if(busy||!db.syncEnabled())return;
   String pair=db.prefs.getString("pair","");
-  busy=true;status.setText("正在连接 Tailscale…");
+  busy=true;draw();status.setText("正在连接 Tailscale…");
   new Thread(()->{
    try{
-     String url=Mesh.request(db,"",new JSONObject(),"login","");
-    runOnUiThread(()->{
-     busy=false;if(!canShowLogin(pair)){refreshSettings.run();return;}
-     if(url.startsWith("https://login.tailscale.com/")){
-      try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)));}catch(Exception e){say("请安装浏览器");}
-      status.setText("在浏览器用电脑所在网络的账号授权，然后返回青简点立即同步。");
-     }else{db.prefs.edit().putBoolean("tailscaleReady",true).apply();status.setText("内置 Tailscale 已连接。请点立即同步。");}
-    });
-   }catch(Exception|LinkageError e){runOnUiThread(()->{busy=false;if(!canShowLogin(pair)){refreshSettings.run();return;}status.setText("远程登录未完成，请检查手机联网后重试；同一 Wi-Fi 下可直接同步。");});}
+    String url=Mesh.request(db,"",new JSONObject(),"login","");
+    runOnUiThread(()->finishLogin(pair,url));
+   }catch(Exception|LinkageError e){runOnUiThread(()->finishLogin(pair,null));}
   }).start();
+ }
+ void finishLogin(String pair,String url){
+  busy=false;
+  if(!canShowLogin(pair)){refreshSettings.run();return;}
+  boolean browser=url!=null&&url.startsWith("https://login.tailscale.com/");
+  if(url!=null&&!browser)db.prefs.edit().putBoolean("tailscaleReady",true).apply();
+  draw();
+  if(url==null)status.setText("远程登录未完成，请检查手机联网后重试；同一 Wi-Fi 下可直接同步。");
+  else if(browser){
+   try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)));}catch(Exception e){say("请安装浏览器");}
+   status.setText("在浏览器用电脑所在网络的账号授权，然后返回青简点立即同步。");
+  }else status.setText("内置 Tailscale 已连接。请点立即同步。");
  }
  // ============ 更新包 ============
  protected void onActivityResult(int a,int b,Intent data){

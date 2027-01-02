@@ -248,6 +248,35 @@ public class OrderRegression {
   try{s.db.editMirror(98,new JSONObject().put("note","过时编辑"),false);fail();}catch(IllegalStateException expected){}
   assertEquals(1,s.db.count("SELECT count(*) FROM edits WHERE pc=98 AND op='remove'"));
  }
+ @Test public void widgetColdStart(){
+  try{
+   for(AppTheme.Spec spec:new AppTheme.Spec[]{AppTheme.SPEC_CYRENE,AppTheme.SPEC_CASTORICE}){
+    AppTheme.set(s,AppTheme.QINGJIAN);
+    int neutral=TodayWidget.otherColor();
+    s.db.prefs.edit().putString(AppTheme.PREF,spec.id).apply();
+    assertSame(AppTheme.SPEC_QINGJIAN.palette,Screen.PALETTE);
+    TodayWidget.refresh(s,android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID,null);
+    assertSame(spec.palette,Screen.PALETTE);
+    assertEquals(spec.palette[0],TodayWidget.catColor(s,Journal.categories[0][0]));
+    assertNotEquals(neutral,TodayWidget.otherColor());
+   }
+  }finally{AppTheme.set(s,AppTheme.QINGJIAN);}
+ }
+ @Test public void updatePermissionClosesPanel(){
+  assertTrue(s.themedLauncher());assertTrue(s.supportsScanReview());
+  Shadows.shadowOf(s.getApplication()).denyPermissions("android.permission.POST_NOTIFICATIONS");
+  ReleaseUpdates.panel(s);frames(250);
+  Dialog d=dialog();tap(text(sheetView(),"允许更新提醒"));frames(250);
+  assertFalse(d.isShowing());
+ }
+ @Test public void loginRestoresSyncActions(){
+  s.db.prefs.edit().putString("pair","{}").apply();
+  s.busy=true;s.openEdition();frames(200);
+  assertFalse(text(s.col,"立即同步").isEnabled());
+  s.finishLogin("{}","");frames(200);
+  assertTrue(text(s.col,"立即同步").isEnabled());
+  assertNotNull(text(s.col,"已登录"));
+ }
  @Test public void allThemeSurfaces()throws Exception{
   for(String theme:new String[]{AppTheme.QINGJIAN,AppTheme.CYRENE,AppTheme.CASTORICE}){
    AppTheme.set(s,theme);s.home(3);frames(200);

@@ -1197,7 +1197,7 @@ abstract class Screen extends Activity{
    t.setBackground(on?pressFillBg(GREEN,0x30ffffff,12):pressFillBg(0x00000000,0x160d6b5d,12));
    TextView nameV=num(label(names[i]+" "+counts[i],13,on?WHITE:SUB,true));nameV.setGravity(Gravity.CENTER);t.addView(nameV);
    space(t,2);
-   TextView amtV=amountLabel(amounts[i],11,on?0xcce9f2ee:MUTED);amtV.setGravity(Gravity.CENTER);t.addView(amtV,size(-1,dp(17)));
+   TextView amtV=amountLabel(amounts[i],11,on?HERO_SUB:MUTED);amtV.setGravity(Gravity.CENTER);t.addView(amtV,size(-1,dp(17)));
    final String key=keys[i];
    t.setOnClickListener(v->{if(!flow.equals(key)){clearSelection();flow=key;limit=40;draw();}});pressable(t);
    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);if(i>0)lp.leftMargin=dp(3);

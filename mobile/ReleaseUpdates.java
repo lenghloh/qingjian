@@ -178,13 +178,14 @@ public final class ReleaseUpdates extends JobService {
   Store d=a.db;
   LinearLayout body=a.layout(false);
   body.setPadding(a.dp(22),a.dp(16),a.dp(22),a.dp(6));
+  Sheet panel=new Sheet(a,"GitHub 更新",null,body);
   Switch sw=new Switch(a);
   sw.setText("每天自动检查并下载");sw.setMinHeight(a.dp(48));sw.setChecked(auto(d));
   sw.setOnCheckedChangeListener((v,on)->{d.prefs.edit().putBoolean("ghAuto",on).apply();schedule(d);a.draw();});
   body.addView(sw);
   body.addView(a.label("从 GitHub 公开仓库获取正式版，无需登录。下载可能使用移动数据，安装前需确认。",14,Screen.SUB,false));
   if(Build.VERSION.SDK_INT>=33&&a.checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0){
-   a.space(body,12);body.addView(a.chip("允许更新提醒",v->a.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},9)));
+   a.space(body,12);body.addView(a.chip("允许更新提醒",v->{panel.dialog.dismiss();a.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},9);}));
   }
   a.space(body,12);
   body.addView(a.chip("查看版本记录",v->{
@@ -192,12 +193,11 @@ public final class ReleaseUpdates extends JobService {
    catch(Exception e){a.say("无法打开浏览器");}
   }));
   body.setBackground(a.cardBg(18));
-  Sheet panel=new Sheet(a,"GitHub 更新",null,body);
   panel.action("完成",true,null);panel.dialog.show();
  }
  static void manual(Main a){
   start(a.db,()->a.runOnUiThread(()->{
-   if(!a.isDestroyed()&&a.db.visible&&a.tab==3&&!a.editionPage&&!a.shotsPage&&a.addStep==0){
+   if(!a.isDestroyed()&&a.db.visible&&a.tab==3&&!a.editionPage&&!a.shotsPage&&!a.motionPage&&a.addStep==0){
     a.draw();a.say(a.db.prefs.getString("ghStatus","检查完成"));
    }
   }));

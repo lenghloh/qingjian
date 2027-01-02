@@ -1,4 +1,4 @@
-param([string]$VersionName='', [switch]$WithSync)
+﻿param([string]$VersionName='', [switch]$WithSync)
 $offline = !$WithSync
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem

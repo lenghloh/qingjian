@@ -23,6 +23,8 @@ abstract class BookActivity extends Screen{
  abstract void editionRow(LinearLayout card);
  abstract void autoSend();
  void updateSection(){}
+ boolean supportsScanReview(){return false;}
+ boolean themedLauncher(){return false;}
  void onThemeChanged(){}
  String deletionWarning(boolean single){return "删除后不可恢复。";}
  protected void onCreate(Bundle b){
@@ -84,7 +86,7 @@ abstract class BookActivity extends Screen{
   control.setMinHeight(dp(42));
   control.setContentDescription(control.getText()+"支付通知识别");
   header.addView(control);automatic.addView(header);
-  PayReview.settings(m(),automatic);
+  if(supportsScanReview())PayReview.settings(m(),automatic);
 
   LinearLayout data=group("账单与同步");
   long cents=db.prefs.getLong(Budget.KEY,0);
@@ -142,7 +144,7 @@ abstract class BookActivity extends Screen{
  void settingsRow(LinearLayout card,String text,View.OnClickListener click){
   settingsRowBadge(card,text,null,false,click);
  }
- void settingsRowBadge(LinearLayout card,String text,String badge,boolean highlight,View.OnClickListener click){
+ LinearLayout settingsRowBadge(LinearLayout card,String text,String badge,boolean highlight,View.OnClickListener click){
   LinearLayout line=layout(true);line.setPadding(pad,dp(14),pad,dp(14));line.setMinimumHeight(dp(54));
   line.setBackground(pressFillBg(0x00000000,0x140d6b5d,14));
   fill(line,label(text,15,INK,false));
@@ -152,7 +154,7 @@ abstract class BookActivity extends Screen{
    line.addView(tag);space(line,8);
   }
   line.addView(label("›",20,MUTED,false));
-  line.setOnClickListener(click);pressable(line);card.addView(line);
+  line.setOnClickListener(click);pressable(line);card.addView(line);return line;
  }
  String exportFrom,exportTo;
  interface DatePick{void run(String day);}

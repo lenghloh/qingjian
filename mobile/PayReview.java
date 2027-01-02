@@ -156,7 +156,9 @@ public final class PayReview extends BroadcastReceiver {
    try{
     d.put("amount",x.amount).put("cents",x.cents()).put("merchant",x.title).put("category",x.cat)
      .put("date",x.date).put("time",x.time).put("note",x.memo).put("type",x.kind).put("reimbursable",x.reimbursable);
-    a.say(finish(a.db,id,d,false)?"已记账":"这笔已处理");a.draw();
+    boolean saved=finish(a.db,id,d,false);
+    a.say(saved?"已记账":"这笔已处理");a.draw();
+    if(saved)a.autoSend();
    }catch(Exception bad){a.say("未能保存，请在待确认中重试");}
   },"确认记账");
  }
@@ -179,6 +181,7 @@ public final class PayReview extends BroadcastReceiver {
    public long getItemId(int n){return n;}
    void resolve(String id,boolean skip){
     if(!finish(a.db,id,null,skip))a.say("这笔已处理");
+    else if(!skip)a.autoSend();
     ids.remove(id);notifyDataSetChanged();
     if(ids.isEmpty())panel.dialog.dismiss();
     a.draw();

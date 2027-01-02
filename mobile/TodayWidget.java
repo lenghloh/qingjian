@@ -125,9 +125,10 @@ public final class TodayWidget extends AppWidgetProvider {
  }
 
  // 比例条色块填充色：柔和明亮的浅彩，配深松墨文字（#0E2B26）对比度均 > 7:1
+ static int otherColor(){return Icons.blend(Screen.MUTED,Screen.SUBTLE,.72f);}
  static int barFillColor(int col){
   if(col==0xff0f8a76)return 0xff88f5d4;
-  if(col==0xff7c918f)return 0xffc7dfd7;
+  if(col==0xff7c918f)return otherColor();
   return Icons.blend(col,0xffffffff,0.48f);
  }
 
@@ -258,7 +259,7 @@ public final class TodayWidget extends AppWidgetProvider {
   if(mergeOther&&(shownSum<s.positive)){
    long rest=Math.max(otherSum,s.positive-shownSum);
    int pct=Math.max(1,(int)Math.round(100.0*rest/s.positive));
-   segs.add(new Seg("其他",rest,0xffc7dfd7,pct));
+   segs.add(new Seg("其他",rest,otherColor(),pct));
   }
 
   Path clip=new Path();
@@ -332,7 +333,7 @@ public final class TodayWidget extends AppWidgetProvider {
    if(shownSum<s.positive){
     float span=(float)(360.0*(s.positive-shownSum)/s.positive);
     float gap=Math.min(3.2f,span*0.26f);
-    p.setColor(0xffc7dfd7);
+    p.setColor(otherColor());
     if(span-gap>0.8f)cv.drawArc(rect,start,span-gap,false,p);
    }
    String topCat=s.order.get(0);
@@ -774,6 +775,7 @@ public final class TodayWidget extends AppWidgetProvider {
  }
 
  static synchronized void refresh(Context c,int singleId,Bundle singleOpts){
+  AppTheme.apply(c);
   int[] widgets=ids(c);
   AlarmManager alarms=c.getSystemService(AlarmManager.class);
   PendingIntent alarm=PendingIntent.getBroadcast(c,404,update(c),PendingIntent.FLAG_IMMUTABLE);

@@ -182,7 +182,7 @@ final class AppTheme {
   final Dialog[] dlg=new Dialog[1];
   String activeId=id(a);
   LinearLayout root=a.layout(false);
-  root.addView(a.sheetHeader("tag","主题配色","同步切换界面、桌面图标与小组件配色",v->dlg[0].dismiss()));
+  root.addView(a.sheetHeader("tag","主题配色",a.themedLauncher()?"同步切换界面、桌面图标与小组件配色":"切换界面配色",v->dlg[0].dismiss()));
 
   ScrollView sv=new ScrollView(a);sv.setVerticalScrollBarEnabled(false);
   LinearLayout body=a.layout(false);body.setPadding(a.dp(16),a.dp(2),a.dp(16),a.dp(16));
@@ -241,7 +241,7 @@ final class AppTheme {
      a.onThemeChanged();
      dlg[0].dismiss();
      a.draw();
-     a.say("已切换为「"+sp.name+"」主题，桌面图标将在返回主屏后刷新");
+     a.say("已切换为「"+sp.name+"」主题"+(a.themedLauncher()?"，桌面图标将在返回主屏后刷新":""));
     }else dlg[0].dismiss();
    });
    a.pressable(card);
