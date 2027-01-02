@@ -84,11 +84,11 @@ try{
  const pa=(await post([phoneItem],phone))[1];assert.equal(pa[0].r,'ok');const pcId=pa[0].id
  let d2=await changes(delta.next)
  assert.equal(d2.rows[0].reimbursable,true);assert.equal(d2.rows.length,1);assert.equal(d2.rows[0].note,'定庄定金');assert.equal(d2.rows[0].type,'支出');assert.equal(d2.rows[0].category,'妆造')
- const er=(await post({id:pcId,op:'edit',note:'庄尾款',category:'Cosplay/妆面',project:'测试外拍',amount:'280.00',time:'15:08:00'},phone,'/edit'))[1]
+ const er=(await post({id:pcId,op:'edit',note:'庄尾款',category:'学习科研/AI/Gemini',project:'20270202 · 测试角色',amount:'280.00',time:'15:08:00'},phone,'/edit'))[1]
  assert.equal(er.ok,true)
  const d3=await changes(d2.next)
  assert.equal(d3.rows[0].note,'庄尾款');assert.equal(d3.rows[0].cents,28000);assert.equal(d3.rows[0].time,'15:08:00')
- assert.equal(d3.rows[0].category,'Cosplay/妆面');assert.equal(d3.rows[0].project,'测试外拍')
+ assert.equal(d3.rows[0].category,'学习科研/AI/Gemini');assert.equal(d3.rows[0].project,'20270202 · 测试角色')
  assert.equal(d3.rows[0].reimbursable,true)
  assert.equal((await post({id:pcId,op:'edit',project:'',reimbursable:false},phone,'/edit'))[1].ok,true)
  const toggled=await changes(d3.next)

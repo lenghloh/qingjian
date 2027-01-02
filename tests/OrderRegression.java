@@ -898,7 +898,7 @@ public class OrderRegression {
   assertTrue(add.isShowing());assertNotNull(text(add.getWindow().getDecorView(),"添加支出分类"));
  }
  @Test public void childCats()throws Exception{
-  assertEquals(8,Topics.subs(s.db,"Cosplay").size());assertTrue(Topics.subs(s.db,"餐饮").isEmpty());
+  assertEquals(8,Topics.subs(s.db,"Cosplay").size());assertEquals(6,Topics.subs(s.db,"餐饮").size());
   s.topics.subForm("Cosplay","",n->{});find(sheetView(),EditText.class,null).setText("道具");tap(text(sheetView(),"保存"));
   assertTrue(Topics.subs(s.db,"Cosplay").contains("道具"));
   s.topics.subForm("Cosplay","道具",n->{});tap(text(sheetView(),"删除"));
@@ -943,6 +943,74 @@ public class OrderRegression {
   s.topics.detail("角色甲");assertNotNull(text(sheetView(),"已出 2 次 · 装备单次摊薄 "+s.money(34000)+"/次"));dialog().dismiss();
   d.prefs.edit().putString("activeProjectDay","1999-01-01").apply();assertEquals("",Topics.active(d));
  }
+ @Test public void tagDefaults()throws Exception{
+  Store d=s.db;
+  assertTrue(Topics.subs(d,"餐饮").contains("午饭"));assertTrue(Topics.subs(d,"交通").contains("打车"));
+  for(String name:new String[]{"饮料","饮品"})assertTrue(Topics.subs(d,name).contains("奶茶"));
+  for(String name:new String[]{"学习科研","软件"}){
+   assertTrue(Topics.subs(d,name).contains("AI"));
+   assertEquals(java.util.Arrays.asList("Gemini","ChatGPT","Claude","算力"),Topics.subs(d,name+"/AI"));
+  }
+  for(String name:new String[]{"Cosplay","cos","COS"})assertEquals(8,Topics.subs(d,name).size());
+  Topics.setSubs(d,"交通",java.util.Arrays.asList("骑行"));assertEquals(1,Topics.subs(d,"交通").size());
+  Topics.setSubs(d,"软件/AI",java.util.Collections.emptyList());assertTrue(Topics.subs(d,"软件/AI").isEmpty());
+  sample("meal",s.ym()+"-01","支出","餐饮/午饭",1800,"12:00");
+  d.updateLocal("meal",d.local("meal").put("note","午饭"));
+  assertTrue(s.frequentNotes("餐饮",false,10).isEmpty());
+  assertFalse(Topics.showRoleRow(d,"餐饮/午饭",""));
+  s.addStep=2;s.addCat="餐饮";s.draw();frames(220);
+  assertNull(text(s.col,"+ 角色"));assertTrue(text(s.col,"+").performLongClick());assertNotNull(text(s.col,"+ 角色"));
+ }
+ void tagInput(String value){
+  find(sheetView(),EditText.class,null).setText(value);tap(text(sheetView(),"保存"));
+ }
+ @Test public void tagTree(){
+  s.addStep=2;s.addCat="自设";s.draw();frames(200);
+  tap(text(s.col,"+ 子标签"));tagInput("工具");
+  assertTrue(text(s.col,"工具").performLongClick());tap((View)text(sheetView(),"添加下一级").getParent());tagInput("笔");
+  assertEquals("自设/工具/笔",s.addCat);
+  assertTrue(text(s.col,"工具").performLongClick());tap((View)text(sheetView(),"重命名").getParent());tagInput("文具");
+  assertEquals("自设/文具/笔",s.addCat);assertTrue(Topics.subs(s.db,"自设/工具").isEmpty());
+  assertTrue(text(s.col,"笔").performLongClick());assertNull(text(sheetView(),"添加下一级"));
+  tap((View)text(sheetView(),"重命名").getParent());tagInput("钢笔");assertEquals("自设/文具/钢笔",s.addCat);
+  for(String n:new String[]{"钢笔","文具"}){
+   assertTrue(text(s.col,n).performLongClick());tap((View)text(sheetView(),"删除").getParent());tap(text(sheetView(),"删除"));
+  }
+  assertEquals("自设",s.addCat);assertTrue(Topics.subs(s.db,"自设").isEmpty());
+ }
+ @Test public void threeLevels()throws Exception{
+  s.addStep=2;s.addCat="学习科研";s.addAmount="16";s.draw();frames(180);
+  tap(text(s.col,"AI"));tap(text(s.col,"Gemini"));tap(text(s.page,"记下这笔"));frames(250);
+  Screen.Entry e=s.load().list.get(0);assertEquals("学习科研/AI/Gemini",e.category);
+  assertEquals("学习科研 · AI · Gemini",Topics.display(e.category));
+  s.entrySheets.editEntry(e);tap(text(sheetView(),"保存"));assertEquals(e.category,s.db.local(e.localId).getString("category"));
+  Journal.Item item=new Journal.Item();item.cat=e.category;item.title="月费";item.amount="16";
+  s.editDraft(item,()->{});tap(text(sheetView(),"保存修改"));assertEquals(e.category,item.cat);
+  sample("other",s.ym()+"-01","支出","学习科研/AI/ChatGPT",850,"10:00");
+  sample("plain",s.ym()+"-02","支出","学习科研",200,"10:00");
+  sample("middle",s.ym()+"-03","支出","学习科研/AI",300,"10:00");
+  s.home(1);s.filter="学习科研";s.draw();frames(120);
+  assertEquals(2950L,(long)s.load().groups.get("学习科研"));
+  tap(text(s.col,"AI "+s.money(2750)));assertEquals(3,s.load().hits);
+  assertNotNull(text(s.col,"ChatGPT "+s.money(850)));
+  tap(text(s.col,"Gemini "+s.money(1600)));assertEquals(1,s.load().hits);
+  assertEquals(e.category,s.load().list.get(0).category);assertNotNull(text(s.col,s.money(1600)));
+  tap(text(s.col,"学习科研 › AI › Gemini ×"));assertEquals(3,s.load().hits);s.onBackPressed();assertEquals(4,s.load().hits);
+ }
+ @Test public void batchRoles()throws Exception{
+  Store d=s.db;
+  for(String r:new String[]{"甲","乙"})Topics.put(d,r,false,java.util.Collections.emptyList(),false);
+  sample("mirror","2027-02-02","支出","摄影",1000,"10:00");sample("gear","2027-02-02","支出","cos/假发",2500,"12:00");
+  d.updateLocal("gear",d.local("gear").put("project","甲"));d.editMirror(98,new JSONObject().put("project","旧活动 · 乙"),false);
+  s.selected.add("#98");s.selected.add("L:gear");s.applyBatchEdit("",null,null,false,"20270202",null);
+  assertEquals("20270202 · 甲",d.local("gear").getString("project"));assertEquals("20270202 · 乙",d.mirrorRow(98).getString("project"));
+  Topics.Book book=s.topics.load("20270202");assertEquals(3500,book.totals.get("20270202").cost);
+  assertEquals(2500,book.perUse("甲"));assertEquals(2,book.roles("20270202").size());
+  s.topics.pick(false,null);frames(220);Topics.FlowWrap roles=find(sheetView(),Topics.FlowWrap.class,null);
+  assertTrue(roles.getChildCount()>=2);assertTrue(roles.getChildAt(1).getLeft()>roles.getChildAt(0).getLeft());dialog().dismiss();
+  s.selected.add("#98");s.selected.add("L:gear");s.applyBatchEdit("",null,null,false,null,"");
+  assertEquals("20270202",d.local("gear").getString("project"));assertEquals("20270202",d.mirrorRow(98).getString("project"));
+ }
  @Test public void pickTopic()throws Exception{
   s.addDate=s.calendarFor("2027-02-02");
   s.addStep=2;s.addCat="Cosplay";s.draw();frames(200);
@@ -961,9 +1029,13 @@ public class OrderRegression {
   s.entrySheets.editEntry(s.load().list.get(0));frames(200);
   View editSheet=sheetView();
   assertNotNull(text(editSheet,"可报销"));
-  tap(text(editSheet,"×"));
-  assertNotNull(text(editSheet,"可报销"));
-  dialog().dismiss();
+  LinearLayout slot=(LinearLayout)text(editSheet,"# 20270202").getParent();
+  tap(text(slot,"×"));assertTrue(dialog().isShowing());
+  tap(text(editSheet,"# 活动"));tap(text(sheetView(),"20270202"));
+  assertTrue(text(editSheet,"可报销").isShown());
+  assertEquals("20270202 · 昔涟",s.load().list.get(0).project);
+  tap(text(editSheet,"保存"));
+  assertEquals("20270202 · 昔涟",s.load().list.get(0).project);
  }
  @Test public void transferReview()throws Exception{
   String[] wx=PagePayParser.parse("微信支付",java.util.Arrays.asList("转账成功","向小青转账","¥25.00","待对方收款"));

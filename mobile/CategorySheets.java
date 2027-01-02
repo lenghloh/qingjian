@@ -117,7 +117,7 @@ final class CategorySheets {
      Set<String> hidden=new LinkedHashSet<>(ui.db.hidden(incomeDefault));hidden.add(current);
      edit.putStringSet(LocalStore.removedKey(incomeDefault),hidden);
      if(side[0]==incomeDefault)cats.removed.add(current);
-     Topics.setSubs(ui.db,name,Topics.subs(ui.db,current));
+     Topics.copyTree(ui.db,current,name);
     }
     ui.placeCustom(name,side[0]);
     cats.removed.remove(name);edit.putStringSet(LocalStore.removedKey(side[0]),cats.removed);

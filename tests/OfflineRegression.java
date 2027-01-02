@@ -70,6 +70,9 @@ public class OfflineRegression {
  }
  @Test public void offlineTopics()throws Exception{
   assertEquals(8,Topics.subs(s.db,"Cosplay").size());
+  assertTrue(Topics.subs(s.db,"学习科研/AI").contains("Gemini"));
+  s.addStep=2;s.addCat="学习科研";s.draw();waitMs(160);tap(text(s.col,"AI"));tap(text(s.col,"Gemini"));
+  assertEquals("学习科研/AI/Gemini",s.addCat);assertNull(text(s.col,"+ 角色"));
   Topics.put(s.db,"外拍",true,java.util.Collections.emptyList(),false);Topics.activate(s.db,"外拍");
   s.saveQuick("支出","Cosplay/假发","33","",Calendar.getInstance());
   assertEquals(3300,s.topics.load("外拍").totals.get("外拍").cost);

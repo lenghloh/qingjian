@@ -880,7 +880,8 @@ abstract class BookActivity extends Screen{
   final EditText memo=new EditText(this);
   refreshNotes[0]=()->fillNoteSlot(draftNoteSlot,memo,selCat[0],isIncomeKind(selKind[0]),false,7);
   LinearLayout subs=layout(false),roles=layout(false),topic=layout(true);
-  Runnable refreshSubs=()->topics.subRow(subs,selCat[0],false,n->selCat[0]=n);
+  Runnable refreshSubs=()->topics.subRow(subs,selCat[0],false,n->{selCat[0]=n;refreshNotes[0].run();},
+    ()->topics.roleRow(roles,selCat[0],role[0],r->role[0]=r,true));
   Runnable refreshRoles=()->topics.roleRow(roles,selCat[0],role[0],r->role[0]=r);
   refreshSubs.run();refreshRoles.run();topics.chip(topic,event[0],date,false,n->event[0]=n);
   catCard.setOnClickListener(v->pickCategory(Topics.parent(selCat[0]),"收入".equals(selKind[0])||"退款".equals(selKind[0]),(name,income)->{
@@ -1008,11 +1009,11 @@ abstract class BookActivity extends Screen{
    mid.addView(title);space(mid,5);
 
    LinearLayout metaRow=layout(true);
-   final TextView catPill=label(it.cat,11,GREEN,true);
+   final TextView catPill=label(Topics.display(it.cat),11,GREEN,true);
    catPill.setPadding(dp(7),dp(2),dp(7),dp(2));
    final Runnable tintCat=()->{
     int col=catColor(it.cat);
-    catPill.setText(it.reimbursable?"可报销 · "+it.cat:it.cat);
+    catPill.setText((it.reimbursable?"可报销 · ":"")+Topics.display(it.cat));
     catPill.setTextColor(Icons.blend(col,0xff122b27,0.16f));
     catPill.setBackground(box(Icons.blend(col,0xffffffff,0.85f),7));
    };

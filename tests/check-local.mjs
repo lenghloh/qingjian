@@ -41,7 +41,7 @@ for(const upgrade of [true,false]){
  notice.run('notice',82,JSON.stringify(record),'本机',record.date)
  db.exec("INSERT INTO mirror VALUES(11,'2020-10-01','14:20:00','商户','购物','支出',200,'微信支付','','已在手机保存',1)")
  assert.equal(select().length,76+Number(upgrade))
- const edited={...record,date:'2021-01-01',note:'新备注'}
+ const edited={...record,category:'学习科研/AI/Gemini',project:'20270202 · 测试角色',date:'2021-01-01',note:'新备注'}
  db.prepare(sql(store,'UPDATE entries SET data=')).run(JSON.stringify(edited),90,edited.date,'id1')
  db.prepare(sql(store,'DELETE FROM entries WHERE id=')).run('id2')
  assert.equal(select().length,74+Number(upgrade))
@@ -55,6 +55,11 @@ for(const upgrade of [true,false]){
   const batch=db.prepare(upload).all()
   if(!batch.length)break
   batches.push(batch.length)
+  for(const row of batch)if(row.id==='id1'){
+   const data=JSON.parse(row.data)
+   assert.equal(data.category,'学习科研/AI/Gemini')
+   assert.equal(data.project,'20270202 · 测试角色')
+  }
   for(const row of batch)db.prepare(sql(store,'DELETE FROM entries WHERE id=')).run(row.id)
  }
  assert.deepEqual(batches,[30,30,15+Number(upgrade)])

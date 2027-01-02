@@ -16,7 +16,7 @@ final class EntrySheets {
  void batchEdit(){
   if(ui.selected.isEmpty()){ui.say("先勾选要修改的账单");return;}
   boolean[] income={ui.flow.equals("in")};
-  String[] date={null},cat={null},project={null};
+  String[] date={null},cat={null},project={null},role={null};
   LinearLayout body=ui.layout(false);body.setPadding(ui.dp(20),ui.dp(12),ui.dp(20),ui.dp(4));
   body.addView(ui.label("将对选中的 "+ui.selected.size()+" 笔账单做同样修改；留空或不点的项保持不变。",12,SUB,false));ui.space(body,10);
   // 备注
@@ -31,11 +31,12 @@ final class EntrySheets {
   TextView catBtn=ui.label("不改  ▾",14,INK,true);
   catBtn.setBackground(ui.pressFillBg(WHITE,0x180d6b5d,12));ui.pressable(catBtn);catBtn.setPadding(ui.dp(10),0,ui.dp(10),0);catBtn.setGravity(Gravity.CENTER_VERTICAL);catBtn.setMinHeight(ui.dp(42));
   LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(0,ui.dp(42),1);clp.leftMargin=ui.dp(8);cr.addView(catBtn,clp);
+  LinearLayout tags=ui.layout(false);
   catBtn.setOnClickListener(v->ui.pickCategory("",income[0],(name,inc)->{
-   cat[0]=name;income[0]=inc;
+   cat[0]=name;income[0]=inc;ui.topics.subRow(tags,name,false,n->cat[0]=n);
    catBtn.setText("  "+name+"  ▾");catBtn.setTextColor(GREEN);
   }));
-  body.addView(cr);ui.space(body,8);
+  body.addView(cr);body.addView(tags);ui.space(body,8);
   // 日期
   LinearLayout dr=ui.layout(true);dr.setGravity(Gravity.CENTER_VERTICAL);
   dr.addView(ui.label("日期",14,SUB,true),ui.size(ui.dp(40),-2));
@@ -48,16 +49,18 @@ final class EntrySheets {
    dateBtn.setText("  "+date[0]+"  ▾");dateBtn.setTextColor(GREEN);
   }));
   body.addView(dr);ui.space(body,8);
-  LinearLayout topic=ui.layout(true);ui.topics.chip(topic,null,true,n->project[0]=n);body.addView(topic);
+  LinearLayout roles=ui.layout(false);
+  ui.topics.batchRoles(roles,null,n->role[0]=n);body.addView(roles);
+  LinearLayout topic=ui.layout(true);ui.topics.chip(topic,null,picked,true,n->project[0]=n);body.addView(topic);
   ScrollView wrap=new ScrollView(ui);wrap.addView(body);
   Sheet panel=new Sheet(ui,"批量修改 "+ui.selected.size()+" 笔",null,wrap);
   Dialog d=panel.dialog;
   panel.action("取消",false,null);
   panel.button("应用",true).setOnClickListener(v->{
    String nt=noteInput.getText().toString().trim();
-   if(nt.isEmpty()&&date[0]==null&&cat[0]==null&&project[0]==null){ui.say("没有要修改的内容");return;}
+   if(nt.isEmpty()&&date[0]==null&&cat[0]==null&&project[0]==null&&role[0]==null){ui.say("没有要修改的内容");return;}
    ui.hideSoft();d.dismiss();
-   ui.applyBatchEdit(nt,date[0],cat[0],income[0],project[0]);
+   ui.applyBatchEdit(nt,date[0],cat[0],income[0],project[0],role[0]);
   });d.show();
  }
  View noteSuggestions(final EditText target,String cat,boolean incomeSide,final boolean onWhite){
@@ -133,7 +136,7 @@ final class EntrySheets {
   if(init.isEmpty()&&e.merchant!=null){String mg=e.merchant.trim();if(!mg.isEmpty()&&!mg.equals(e.cat()))init=mg;}
   input.setText(init);input.setHint("备注");input.setSingleLine(true);input.setTextSize(16);input.setTextColor(INK);input.setHintTextColor(Screen.MUTED);input.setBackground(ui.box(WHITE,12));input.setPadding(ui.pad,ui.dp(12),ui.pad,ui.dp(12));
   LinearLayout wrap=ui.layout(false);wrap.setPadding(ui.dp(20),ui.dp(8),ui.dp(20),ui.dp(2));wrap.addView(input,ui.size(-1,-2));
-  View quickNotes=noteSuggestions(input,e.cat(),isIncomeKind(e.kind),true);
+  View quickNotes=noteSuggestions(input,e.category,isIncomeKind(e.kind),true);
   if(quickNotes!=null){ui.space(wrap,8);wrap.addView(quickNotes,ui.size(-1,-2));}
   Sheet panel=new Sheet(ui,"修改备注",e.cat()+" · "+ui.money(e.cents),wrap);
   panel.action("清空",false,()->ui.m().saveNote(e,""));
@@ -179,7 +182,8 @@ final class EntrySheets {
   LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(0,ui.dp(42),1);clp.leftMargin=ui.dp(8);cr.addView(catBtn,clp);
   CheckBox claim=ui.reimbursementBox(e.reimbursable,e.kind);
   LinearLayout subs=ui.layout(false),roles=ui.layout(false),topicRow=ui.layout(true),topicSlot=ui.layout(true);
-  Runnable refreshSubs=()->ui.topics.subRow(subs,sel[0],false,n->sel[0]=n);
+  Runnable refreshSubs=()->ui.topics.subRow(subs,sel[0],false,n->{sel[0]=n;fillNoteSlot(noteSlot,note,n,isIncomeKind(selType[0]),true,6);},
+    ()->ui.topics.roleRow(roles,sel[0],role[0],r->role[0]=r,true));
   Runnable refreshRoles=()->ui.topics.roleRow(roles,sel[0],role[0],r->role[0]=r);
   refreshSubs.run();refreshRoles.run();ui.topics.chip(topicSlot,event[0],day,false,n->event[0]=n);
   catBtn.setOnClickListener(v->ui.pickCategory(Topics.parent(sel[0]),isIncomeKind(selType[0])||"退款".equals(selType[0]),(name,income)->{
