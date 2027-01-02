@@ -125,6 +125,7 @@ final class CategorySheets {
      edit.putStringSet(LocalStore.removedKey(incomeDefault),hidden);
      if(side[0]==incomeDefault)cats.removed.add(current);
      Topics.copyTree(ui.db,current,name);
+     edit.remove(Topics.roleKey(current));
     }
     ui.placeCustom(name,side[0]);
     cats.removed.remove(name);edit.putStringSet(LocalStore.removedKey(side[0]),cats.removed);
@@ -134,7 +135,7 @@ final class CategorySheets {
     if(ui.customCats(!side[0]).contains(current)&&!ui.customCats(side[0]).contains(current))ui.moveCustomSide(current,side[0]);
    }
    if(editing&&!Topics.isCos(name)){
-    if(allowRoles!=null&&allowRoles.isChecked())edit.putBoolean(Topics.roleKey(name),true);
+    if(Topics.isCos(current)||(allowRoles!=null&&allowRoles.isChecked()))edit.putBoolean(Topics.roleKey(name),true);
     else edit.remove(Topics.roleKey(name));
    }
    if(key[0].isEmpty())edit.remove("categoryIcon."+name);else edit.putString("categoryIcon."+name,key[0]);

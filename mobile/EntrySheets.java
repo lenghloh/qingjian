@@ -151,7 +151,7 @@ final class EntrySheets {
   LinearLayout wrap=ui.layout(false);wrap.setPadding(ui.dp(20),ui.dp(8),ui.dp(20),ui.dp(2));wrap.addView(input,ui.size(-1,-2));
   View quickNotes=noteSuggestions(input,e.category,isIncomeKind(e.kind),true);
   if(quickNotes!=null){ui.space(wrap,8);wrap.addView(quickNotes,ui.size(-1,-2));}
-  Sheet panel=new Sheet(ui,"修改备注",e.cat()+" · "+ui.money(e.cents),wrap);
+  Sheet panel=new Sheet(ui,"修改备注",Topics.display(e.category)+" · "+ui.money(e.cents),wrap);
   panel.action("清空",false,()->ui.m().saveNote(e,""));
   panel.action("保存",true,()->ui.m().saveNote(e,input.value()));
   panel.dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -203,7 +203,7 @@ final class EntrySheets {
    ui.topics.roleRow(roles,sel[0],role[0],r->role[0]=r);
   };
   refreshSubs.run();refreshRoles.run();ui.topics.chip(topicSlot,event[0],day,false,n->event[0]=n);
-  catBtn.setOnClickListener(v->ui.pickCategory(Topics.parent(sel[0]),isIncomeKind(selType[0])||"退款".equals(selType[0]),(name,income)->{
+  catBtn.setOnClickListener(v->ui.pickCategory(Topics.parent(sel[0]),isIncomeKind(selType[0]),(name,income)->{
    if(!Topics.parent(sel[0]).equals(name))sel[0]=name;refreshSubs.run();refreshRoles.run();selType[0]=typeFor(name,income,selType[0]);
    claim.setVisibility("支出".equals(selType[0])?View.VISIBLE:View.GONE);
    catIc.setCat(name,ui.catColor(name));catName.setText("  "+name+"  ▾");

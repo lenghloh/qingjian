@@ -110,7 +110,7 @@ public final class PayReview extends BroadcastReceiver {
   }else{
    db.schedule();
    if(!merged){
-    String msg="已自动记账："+category+" ¥"+String.format(Locale.US,"%.2f",cents/100.0);
+    String msg="已自动记账："+Topics.display(category)+" ¥"+String.format(Locale.US,"%.2f",cents/100.0);
     new Handler(Looper.getMainLooper()).post(()->Toast.makeText(db.ctx,msg,Toast.LENGTH_SHORT).show());
    }
   }
@@ -123,7 +123,13 @@ public final class PayReview extends BroadcastReceiver {
    :PendingIntent.getBroadcast(db.ctx,0,i,flags);
  }
  static String summary(JSONObject d){
-  return (d.optLong("cents")>0?"¥"+d.optString("amount"):"待补金额")+" · "+d.optString("merchant")+" · "+d.optString("category");
+  String category=d.optString("category"),merchant=d.optString("merchant");
+  // An absent payee is stored as the channel name by accept().
+  if(merchant.equals(d.optString("channel")))merchant="";
+  String title=Topics.title(category,merchant,d.optString("note"));
+  String amount=d.optLong("cents")>0?"¥"+d.optString("amount"):"待补金额";
+  String path=Topics.display(category);
+  return amount+" · "+title+(path.isEmpty()||title.equals(path)?"":" · "+path);
  }
  static void notifyDraft(Store db,String id,JSONObject d){
   PendingIntent edit=action(db,id,EDIT);

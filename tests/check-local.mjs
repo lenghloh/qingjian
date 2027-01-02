@@ -1,7 +1,22 @@
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
+import {runInNewContext} from 'node:vm'
 process.chdir(import.meta.dirname+'/..')
+// Exercise only the dashboard's pure project helpers, without executing its file loader.
+const html=readFileSync('我的账本.html','utf8')
+const start=html.indexOf('function projectParts('),end=html.indexOf('function filterRows(',start)
+assert.ok(start>=0&&end>start)
+const {projectOptions,matchesProject}=runInNewContext(html.slice(start,end)+'\n;({projectOptions,matchesProject})')
+const topics=['CP10 · 昔涟','CP2 · 昔涟','CP2','昔涟','  CP2 ·   遐蝶  ','昔涟外拍','A·B',null,'',undefined]
+const names=Array.from(projectOptions(topics.map(project=>({project}))))
+assert.deepEqual(names,['CP10','CP2','昔涟','遐蝶','昔涟外拍','A·B'].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})))
+assert.equal(topics.filter(v=>matchesProject(v,'昔涟')).length,3)
+assert.equal(topics.filter(v=>matchesProject(v,'CP2')).length,3)
+assert.equal(topics.filter(v=>matchesProject(v,'')).length,topics.length)
+assert.equal(matchesProject('CP2 · 昔涟','CP'),false)
+assert.equal(matchesProject('A·B','A'),false)
+console.log('Project options + exact activity and role filters OK')
 const read=name=>readFileSync('mobile/'+name+'.java','utf8')
 const store=read('LocalStore')+read('Store'), screen=read('Screen'), sync=read('Sync')
 const active=store.match(/LOCAL_ROWS="([^"]+)"/)[1]

@@ -384,6 +384,7 @@ abstract class Screen extends Activity{
   try{
    addStep=1;addType="支出";addDate=entryDate();
    entryContent(next,false);stagedCol=col;
+   next.setProgress(0); // The bar background only exists after entryContent.
   }finally{addStep=0;addType=oldType;addDate=oldDate;col=oldCol;}
   staged=next;
   ((ViewGroup)page.getParent()).addView(next,new ViewGroup.LayoutParams(-1,-1));
@@ -463,7 +464,7 @@ abstract class Screen extends Activity{
    returnOffset=currentList.getChildAt(0).getTop();
   }
   if(settingsScroll!=null)returnScroll=settingsScroll.getScrollY();
-  addProject=null;addRole="";clearSelection();fromNav=true;addReimbursable=false;addStep=1;addType="支出";addAmount="0";addNoteText="";addCat="";
+  addProject=null;addRole="";clearSelection();fromNav=true;addReimbursable=false;addStep=1;addType="支出";addAmount="0";addNoteText=addNotePath="";addCat="";
   addDate=entryDate();
   drawPage(1);
  }
@@ -1618,7 +1619,7 @@ abstract class Screen extends Activity{
    wrap.addView(row);space(wrap,7);
   }
  }
- static boolean isIncomeKind(String k){return "收入".equals(k)||"收回".equals(k);}
+ static boolean isIncomeKind(String k){return "收入".equals(k)||"收回".equals(k)||"退款".equals(k);}
  ArrayList<String> frequentNotes(String cat,boolean incomeSide,int limit){
   final HashMap<String,Integer> catScore=new HashMap<>();
   final String targetCat=cat==null?"":cat.split("/",2)[0].trim();

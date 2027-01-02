@@ -87,7 +87,16 @@ public class OfflineRegression {
   tap(text(s.col,"Pro"));tap(text(s.page,"记下这笔"));
   Screen.Entry entry=s.load().list.get(0);assertEquals("ChatGPT Pro",entry.title());
   assertEquals("学习科研/AI/ChatGPT",entry.category);
+  assertEquals("",s.addNotePath);
+  s.entrySheets.quickNote(entry);assertNotNull(text(dialog().getWindow().getDecorView(),"学习科研 · AI · ChatGPT · "+s.money(1100)));
+  dialog().dismiss();
   s.saveNote(entry,"");assertEquals("ChatGPT",s.load().list.get(0).title());
+ }
+ @Test public void offlineTierToRefund(){
+  PlanNote input=new PlanNote(s,"学习科研/AI/ChatGPT","ChatGPT Pro · 退订");
+  input.bind("退款",Screen.isIncomeKind("退款"));
+  assertEquals("",input.tier);assertEquals("",input.product);
+  assertEquals("ChatGPT Pro · 退订",input.getText().toString());
  }
  @Test public void offlineTopics()throws Exception{
   assertEquals(8,Topics.subs(s.db,"Cosplay").size());

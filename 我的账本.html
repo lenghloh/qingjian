@@ -1603,6 +1603,20 @@ function updateSegmentedUI() {
   })
 }
 
+// Project filters address either half of a phone's "活动 · 角色" value.
+function projectParts(project) {
+  return (project || '').split(' · ').map(part => part.trim()).filter(Boolean)
+}
+
+function projectOptions(rows) {
+  return [...new Set(rows.flatMap(row => projectParts(row.project)))]
+    .sort((a, b) => a.localeCompare(b, 'zh-CN', {numeric: true}))
+}
+
+function matchesProject(project, selected) {
+  return !selected || projectParts(project).includes(selected)
+}
+
 function filterRows(rows, query) {
   const q = query.trim().toLowerCase()
   return rows.filter(x => {
@@ -1623,7 +1637,7 @@ function render() {
   $('clearQ').hidden = !qVal
 
   const a = data
-    .filter(x => x.date.startsWith(monthVal) && (!projectVal || x.project === projectVal))
+    .filter(x => x.date.startsWith(monthVal) && matchesProject(x.project, projectVal))
     .sort((x, y) => (y.date + (y.time || '')).localeCompare(x.date + (x.time || '')))
 
   let inc = 0, cost = 0, outCount = 0, inCount = 0
@@ -1844,12 +1858,12 @@ window.updateLedger = a => {
   if (key === last) return
   last = key
   data = a
-  if (rangeDialog.open) previewExport()
   const p = $('project'), v = p.value
   p.length = 1
-  for (const k of new Set(a.map(x => x.project).filter(Boolean))) p.add(new Option(k, k))
+  for (const k of projectOptions(a)) p.add(new Option(k, k))
   p.value = v
   if (p.selectedIndex < 0) p.selectedIndex = 0
+  if (rangeDialog.open) previewExport()
   render()
 }
 
@@ -1917,7 +1931,7 @@ function exportRows() {
   const project = $('project').value
   if (!from.value || !to.value || from.value > to.value) return []
   return filterRows(data.filter(x => x.date >= from.value && x.date <= to.value &&
-    (!project || x.project === project)), $('q').value)
+    matchesProject(x.project, project)), $('q').value)
 }
 function previewExport() {
   const count = exportRows().length

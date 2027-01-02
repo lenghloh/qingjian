@@ -1110,8 +1110,8 @@ abstract class BookActivity extends Screen{
    if(!Topics.supportsRole(db,cat))addRole="";
    JSONObject o=new JSONObject().put("date",fmt("yyyy-MM-dd",day.getTime())).put("time",fmt("HH:mm:ss",day.getTime())).put("merchant",note.isEmpty()?Topics.leaf(cat):note).put("category",cat).put("type",type).put("amount",amt).put("cents",cents).put("channel","手动记账").put("reimbursable","支出".equals(type)&&addReimbursable).put("project",chosenProject(day)).put("note",note).put("ref",id);
    db.insertLocal(id,o);
-   addProject=null;addRole="";clearSubpages();clearSelection();addStep=0;addReimbursable=false;addNoteText="";addAmount="0";if(tab!=CALENDAR)tab=0;filter="";query="";flow=tab==CALENDAR?"all":"out";limit=40;month=(Calendar)day.clone();
-   draw();say("已记下 "+cat+" "+money(cents));
+   addProject=null;addRole="";clearSubpages();clearSelection();addStep=0;addReimbursable=false;addNoteText=addNotePath="";addAmount="0";if(tab!=CALENDAR)tab=0;filter="";query="";flow=tab==CALENDAR?"all":"out";limit=40;month=(Calendar)day.clone();
+   draw();say("已记下 "+Topics.display(cat)+" "+money(cents));
    autoSend();
   }catch(Exception e){say("请输入大于 0 的金额");}
  }

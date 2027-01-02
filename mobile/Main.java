@@ -18,9 +18,10 @@ public class Main extends BookActivity{
   Runnable open=()->{
    hideSoft();tab=0;clearSubpages();clearSelection();
    filter=query="";flow="out";motionPage=false;limit=40;
+   addNoteText=addNotePath="";
    if(TodayWidget.OPEN.equals(action)){month=Calendar.getInstance();tab=0;addStep=0;return;}
    addProject=null;addRole="";addStep=1;addReimbursable=false;addType=QuickWidget.IN.equals(action)?"收入":"支出";
-   addAmount="0";addCat=addNoteText="";addDate=Calendar.getInstance();
+   addAmount="0";addCat="";addDate=Calendar.getInstance();
   };
   if(addStep==2&&(!"0".equals(addAmount)||!addNoteText.isEmpty())){
    Sheet choice=Sheet.message(this,"当前账单还没保存","新建后将放弃正在编辑的内容。");

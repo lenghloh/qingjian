@@ -57,8 +57,10 @@ final class PlanNote extends EditText {
  void bind(String path,boolean income){
   String next=income?"":product(path);
   if(!next.equals(product)){
-   if(income&&!tier.isEmpty()&&product.equals(product(path)))setText(value());
+   // Snapshot the full label before clearing the tier. Watchers must see it only once.
+   String keep=income&&!tier.isEmpty()?value():null;
    tier="";product=next;
+   if(keep!=null)setText(keep);
   }
   hint=path!=null&&path.contains("/")?"留空显示 "+Topics.leaf(path):"添加备注";
   setHint(hint);

@@ -665,9 +665,9 @@ public class OrderRegression {
  @Test public void widgetDraft(){
   s.addStep=2;s.addAmount="89";s.addNoteText="午饭";s.addCat="餐饮";s.draw();
   s.onNewIntent(new android.content.Intent(QuickWidget.IN));
-  tap(text(sheetView(),"继续编辑"));assertEquals("89",s.addAmount);assertEquals("午饭",s.addNoteText);
+  tap(text(sheetView(),"继续编辑"));assertEquals("餐饮",s.addNotePath);assertEquals("89",s.addAmount);assertEquals("午饭",s.addNoteText);
   s.onNewIntent(new android.content.Intent(QuickWidget.IN));
-  tap(text(sheetView(),"放弃并新建"));assertEquals("收入",s.addType);assertEquals("0",s.addAmount);assertEquals("",s.addNoteText);
+  tap(text(sheetView(),"放弃并新建"));assertEquals("",s.addNotePath);assertEquals("收入",s.addType);assertEquals("0",s.addAmount);assertEquals("",s.addNoteText);
  }
  @Test public void githubUI(){
   s.home(3);tap((View)text(root(),"GitHub 更新").getParent());
@@ -781,7 +781,10 @@ public class OrderRegression {
    for(AppTheme.Spec spec:AppTheme.ALL){
     AppTheme.set(s,spec.id);s.home(0);frames(250);
     View slot=(View)text(s.page,"记一笔").getParent();
-    entryTouch(slot,MotionEvent.ACTION_DOWN,.5f);frames(100);checkBar(s.staged,slot,false);
+    entryTouch(slot,MotionEvent.ACTION_DOWN,.5f);
+    assertEquals(0f,s.staged.progress,0);assertNotNull(s.staged.barBackground);
+    assertEquals(0,s.staged.barBackground.getAlpha());
+    frames(100);assertTrue(s.staged.barBackground.getAlpha()>0);checkBar(s.staged,slot,false);
     for(String name:new String[]{"选择截图","粘贴文字"}){
      TextView label=text(s.staged,name);assertEquals(Screen.GREEN,label.getCurrentTextColor());
      assertEquals(0,label.getLayout().getEllipsisCount(0));
@@ -1056,6 +1059,70 @@ public class OrderRegression {
   TodayWidget.Summary widget=new TodayWidget.Summary();
   widget.add("支出",path,800,"12:00",path,"");
   assertEquals("ChatGPT",widget.txs.get(0).label);assertEquals("学习科研",widget.txs.get(0).cat);
+ }
+ @Test public void tierAcrossIncomeAndRefund()throws Exception{
+  String path="学习科研/AI/ChatGPT";
+  for(String next:new String[]{path,"工资","退款"}){
+   PlanNote field=new PlanNote(s,path,"ChatGPT Pro · 月付");
+   assertEquals("Pro",field.tier);field.bind(next,true);field.bind(next,true);
+   assertEquals("",field.tier);assertEquals("",field.product);
+   assertEquals("ChatGPT Pro · 月付",field.getText().toString());assertEquals("ChatGPT Pro · 月付",field.value());
+  }
+  s.addStep=2;s.addCat=path;s.addAmount="140";s.draw();frames(180);
+  tap(text(s.col,"Pro"));assertEquals(path,s.addNotePath);
+  tap((View)text(s.page,"▾").getParent());tap(text(sheetView(),"收入"));
+  tap((View)text(sheetView(),"工资").getParent());
+  assertEquals("工资",s.addNotePath);assertEquals("ChatGPT Pro",s.addNoteText);
+  assertEquals("ChatGPT Pro",s.addNote.getText().toString());assertNull(text(s.col,"档位"));
+  s.home(0);s.saveQuick("支出",path,"140","ChatGPT Plus · 退订",java.util.Calendar.getInstance());
+  Screen.Entry bill=s.load().list.get(0);s.entrySheets.editEntry(bill);View edit=sheetView();
+  tap((View)text(edit,"  学习科研  ▾").getParent());tap(text(sheetView(),"收入"));
+  tap((View)text(sheetView(),"退款").getParent());
+  assertEquals("ChatGPT Plus · 退订",find(edit,PlanNote.class,null).getText().toString());
+  assertNull(text(edit,"档位"));tap(text(edit,"保存"));
+  assertEquals("退款",s.db.local(bill.localId).getString("type"));
+  assertEquals("ChatGPT Plus · 退订",s.db.local(bill.localId).getString("note"));
+ }
+ @Test public void freshNotePathAndReadableReceipt()throws Exception{
+  String path="学习科研/AI/ChatGPT",label="学习科研 · AI · ChatGPT";
+  s.home(0);frames(250);s.addNotePath=path;s.addNoteText="ChatGPT Pro";
+  tap((View)text(s.page,"记一笔").getParent());frames(350);
+  assertEquals("",s.addNotePath);assertEquals("",s.addNoteText);
+  s.addStep=2;s.addCat=path;s.addAmount="140";s.draw();frames(120);
+  assertEquals(path,s.addNotePath);
+  tap(text(s.page,"记下这笔"));assertEquals("",s.addNotePath);
+  assertEquals("已记下 "+label+" "+s.money(14000),ShadowToast.getTextOfLatestToast());
+  Screen.Entry bill=s.load().list.get(0);assertEquals(path,bill.category);
+  s.entrySheets.quickNote(bill);assertNotNull(text(sheetView(),label+" · "+s.money(14000)));dialog().dismiss();
+  s.addNotePath=path;s.addNoteText="ChatGPT Plus";
+  s.onNewIntent(new android.content.Intent(TodayWidget.OPEN));
+  assertEquals("",s.addNotePath);assertEquals("",s.addNoteText);
+ }
+ @Test public void automaticReceiptAndSummary()throws Exception{
+  String path="学习科研/AI/ChatGPT",label="学习科研 · AI · ChatGPT";
+  Store d=s.db;long time=System.currentTimeMillis();
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,false).apply();
+  PayReview.accept(d,true,"tier","微信支付",time,time,new String[]{"140.00","",path});frames(80);
+  assertEquals("已自动记账："+label+" ¥140.00",ShadowToast.getTextOfLatestToast());
+  JSONObject bill=d.local("tier");assertEquals(path,bill.getString("category"));
+  for(String fallback:new String[]{"","未标明商户","微信支付","学习科研",path})
+   assertEquals("¥140.00 · ChatGPT · "+label,PayReview.summary(bill.put("merchant",fallback)));
+  assertEquals("¥140.00 · 商家 · "+label,PayReview.summary(bill.put("merchant","商家")));
+  assertEquals("待补金额 · ChatGPT Pro · "+label,PayReview.summary(bill.put("note","ChatGPT Pro").put("cents",0)));
+ }
+ @Test public void renameCategoryCarriesRolePreference()throws Exception{
+  Store d=s.db;
+  s.categoryForm("Cosplay",false,s::draw);assertNull(text(sheetView(),"启用角色子标签"));
+  tagInput("演出造型");
+  assertTrue(d.prefs.getBoolean(Topics.roleKey("演出造型"),false));assertTrue(Topics.supportsRole(d,"演出造型/假发"));
+  assertFalse(d.prefs.contains(Topics.roleKey("Cosplay")));
+  s.categoryForm("演出造型",false,s::draw);
+  assertTrue(find(sheetView(),CheckBox.class,"启用角色子标签").isChecked());
+  tagInput("造型开销");
+  assertFalse(d.prefs.contains(Topics.roleKey("演出造型")));assertTrue(Topics.supportsRole(d,"造型开销"));
+  s.categoryForm("造型开销",false,s::draw);find(sheetView(),CheckBox.class,"启用角色子标签").setChecked(false);
+  tagInput("演出造型");assertFalse(Topics.supportsRole(d,"演出造型"));
+  assertFalse(d.prefs.contains(Topics.roleKey("造型开销")));
  }
  @Test public void selectPlanAndKeepFreeText()throws Exception{
   s.addStep=2;s.addCat="学习科研";s.addAmount="22";s.draw();frames(180);assertNull(text(s.col,"档位"));
