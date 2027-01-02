@@ -2,7 +2,7 @@
 
 一款可离线使用的 Android 记账应用。手动记一笔，或用截图、粘贴文字和支付通知录入收支。无需账号，账单保存在手机上。
 
-**[下载青简记账 APK](https://github.com/lenghloh/qingjian/releases/latest/download/Qingjian.apk)**　·　[版本记录与校验值](https://github.com/lenghloh/qingjian/releases)　·　[从源码构建](docs/BUILD.md)
+**[下载青简记账 APK](https://github.com/lenghloh/qingjian/releases/latest/download/Qingjian.apk)**　·　[版本记录与校验值](https://github.com/lenghloh/qingjian/releases)　·　[从源码构建](docs/BUILD.md)　·　[使用规范与免责声明](DISCLAIMER.md)　·　[MIT 协议](LICENSE)
 
 支持 Android 8.1 及以上的 ARM64 手机。首次使用时，在系统文件管理器中打开下载的 Qingjian.apk，按提示安装。记账、截图识别、日历和分类统计都可离线使用。发布的 APK 包含可选电脑同步功能，只有主动配对后才同步账单。
 
@@ -98,4 +98,11 @@
 
 在 Windows 上，启动、停止、重启、检查同步和手机扫码配对的命令都在 [desktop](desktop/)。构建后，当前安装包位于根目录，历史包在 releases/ 下。构建中间文件按次写入 .build/runs/。
 
-图标包含 [Tabler Icons](mobile/res/raw/tabler_license.txt) 的作品。Tailscale 的许可见 [第三方许可文件](bridge/TAILSCALE-LICENSE.txt)。其他外部依赖和版本见构建指南。
+## 使用规范、免责声明与开源许可
+
+使用本项目前请先阅读完整的 [使用规范、隐私合规与免责声明（DISCLAIMER.md）](DISCLAIMER.md) 及 [安全与合规反馈（SECURITY.md）](SECURITY.md)。
+
+- **个人用途与免责**：本项目为开源、免费的个人日常记账工具，按「现状（AS IS）」提供，不构成会计、税务、报销或法律建议，亦不可直接作为正式财务凭证。自动识别受系统策略与第三方应用变更影响可能存在误差或漏记，请定期核对并自行备份账单。
+- **权限与合规边界**：通知使用权、无障碍支付页识别与本地 OCR 均默认关闭、按需由用户主动开启，且仅在本机离线运行，不上传账单或截图。**仅限用于本人合法拥有的设备**，严禁用于未经授权监控他人设备、违规抓取或任何违反法律法规与第三方平台条款的用途。
+- **无关联与商标说明**：文中及代码中提及的微信支付、支付宝、三星钱包、云闪付、Tailscale 等名称及商标均归各自权利人所有，仅作兼容性说明，本项目与上述各方无任何隶属或合作关系。可选配色主题仅含抽象色值与原创几何图标，不含任何第三方受版权保护的美术或商标素材；如有权益疑虑请通过仓库联系及时处理。
+- **开源许可与第三方致谢**：本项目源码采用 [MIT 许可证](LICENSE) 开源。第三方开源组件（[Tabler Icons](mobile/res/raw/tabler_license.txt)、[Tailscale](bridge/TAILSCALE-LICENSE.txt)、ONNX Runtime、RapidOCR / PP-OCRv4、ZXing 等）分别遵循其各自开源协议，版本与校验详情见 [构建指南](docs/BUILD.md)。
