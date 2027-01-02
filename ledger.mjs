@@ -20,7 +20,7 @@ function clean(obj){
  check([merchant,category,time,project,channel,note,ref].every(s=>typeof s==='string'&&s.length<=200)&&merchant.trim()&&category.trim(),'字段无效')
  check(['支出','收入','退款','转账','还款','垫付','收回'].includes(type),'交易类型无效')
  check(/^\d{1,9}(\.\d{1,2})?$/.test(amount)&&Number(amount)>0,'金额无效')
- return {date,time,merchant:merchant.trim(),category:category.trim(),cents:Math.round(Number(amount)*100),type,project,channel,note,ref:ref?createHash('sha256').update(ref.trim()).digest('hex'):''}
+ return {date,time,reimbursable:type==='支出'&&obj.reimbursable===true,merchant:merchant.trim(),category:category.trim(),cents:Math.round(Number(amount)*100),type,project,channel,note,ref:ref?createHash('sha256').update(ref.trim()).digest('hex'):''}
 }
 const results=[]
 db.exec('BEGIN IMMEDIATE')

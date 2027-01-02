@@ -1331,6 +1331,7 @@ h2 {
           <select id="project"><option value="">全部项目</option></select>
           <svg class="select-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
         </div>
+        <label class="hint-note" style="display:flex;align-items:center;gap:8px;cursor:pointer;min-height:42px"><input id="includeReimbursable" type="checkbox" style="accent-color:#0d6b5d;width:17px;height:17px">计入可报销支出</label>
         <p class="hint-note">按交易月统计，退款自动抵扣当月净支出。转账、还款及垫付款单列，不计入消费总额。</p>
       </div>
     </aside>
@@ -1479,6 +1480,7 @@ function updateSegmentedUI() {
 function render() {
   const monthVal = $('month').value || todayYm
   const projectVal = $('project').value
+  const includeReimbursable = $('includeReimbursable').checked
   const qVal = $('q').value.trim()
 
   $('todayBtn').hidden = monthVal === todayYm
@@ -1499,7 +1501,7 @@ function render() {
     if (isIn) inCount++
     else outCount++
     if (x.type === '收入') inc += x.cents
-    if (x.type === '支出' || x.type === '退款') {
+    if ((x.type === '支出' && (includeReimbursable || !x.reimbursable)) || x.type === '退款') {
       const v = x.cents * (x.type === '退款' ? -1 : 1)
       const k = catBase(x.category)
       cost += v
@@ -1655,7 +1657,7 @@ function render() {
   let currentDate = ''
   const dayNetMap = new Map()
   for (const x of shown) {
-    const delta = x.type === '支出' ? -x.cents : (x.type === '收入' || x.type === '退款' ? x.cents : 0)
+    const delta = x.type === '支出' ? (includeReimbursable || !x.reimbursable ? -x.cents : 0) : (x.type === '收入' || x.type === '退款' ? x.cents : 0)
     dayNetMap.set(x.date, (dayNetMap.get(x.date) || 0) + delta)
   }
 
@@ -1682,7 +1684,7 @@ function render() {
 
     const meta = el(body, 'div', '', 'row-meta')
     if (x.note) el(meta, 'span', x.note, 'meta-note')
-    const parts = [x.channel, x.project, '#' + x.id].filter(Boolean)
+    const parts = [x.reimbursable ? "可报销" : "", x.channel, x.project, '#' + x.id].filter(Boolean)
     parts.forEach((part, idx) => {
       if (idx > 0 || x.note) el(meta, 'span', '·', 'meta-sep')
       el(meta, 'span', part)
@@ -1728,6 +1730,11 @@ function refresh() {
   document.body.append(s)
 }
 
+try { $('includeReimbursable').checked = localStorage.getItem('includeReimbursable') === 'true' } catch {}
+$('includeReimbursable').addEventListener('change', e => {
+  try { localStorage.setItem('includeReimbursable', String(e.target.checked)) } catch {}
+  render()
+})
 for (const id of ['month', 'project', 'q']) $(id).addEventListener('input', render)
 
 $('clearQ').onclick = () => { $('q').value = ''; $('q').focus(); render() }
@@ -1753,8 +1760,8 @@ document.querySelectorAll('.seg-btn').forEach(btn => {
 
 $('exportBtn').onclick = () => {
   const csv = [
-    ['编号', '日期', '时间', '类型', '商家', '分类', '金额', '项目', '渠道', '备注'],
-    ...shown.map(x => [x.id, x.date, x.time, x.type, x.merchant, x.category, (x.cents / 100).toFixed(2), x.project, x.channel, x.note])
+    ['编号', '日期', '时间', '类型', '商家', '分类', '金额', '项目', '渠道', '备注', '可报销'],
+    ...shown.map(x => [x.id, x.date, x.time, x.type, x.merchant, x.category, (x.cents / 100).toFixed(2), x.project, x.channel, x.note, x.reimbursable ? "是" : "否"])
   ]
   const body = '\ufeff' + csv.map(r => r.map(v => '"' + String(v ?? '').replace(/^[\s]*[=+@-]/, "'$&").replaceAll('"', '""') + '"').join(',')).join('\r\n')
   const link = document.createElement('a')

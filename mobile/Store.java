@@ -13,6 +13,7 @@ class Store extends LocalStore{
   if(prefs.contains("pair")&&!prefs.getBoolean("devicePair",false))
    prefs.edit().remove("pair").remove("update").remove("pull").remove("msg").apply();
  }
+ @Override void includeReimbursable(boolean include){super.includeReimbursable(include);TodayWidget.changed(ctx);}
  boolean syncEnabled(){return prefs.contains("pair");}
  synchronized void pauseSync(){
   String key=prefs.getString("pair","");
@@ -29,14 +30,15 @@ class Store extends LocalStore{
  }
  long seq(){return DatabaseUtils.longForQuery(getReadableDatabase(),"SELECT coalesce(max(seq),0) FROM checkpoint",null);}
  JSONObject mirrorRow(long id){
-  try(Cursor c=getReadableDatabase().rawQuery("SELECT id,day,clock,merchant,category,kind,cents,channel,project,memo FROM mirror WHERE id=?",new String[]{""+id})){
+  try(Cursor c=getReadableDatabase().rawQuery("SELECT id,day,clock,merchant,category,kind,cents,channel,project,memo,reimbursable FROM mirror WHERE id=?",new String[]{""+id})){
    if(!c.moveToFirst())return null;
-   return new JSONObject().put("id",c.getLong(0)).put("date",c.getString(1)).put("time",c.isNull(2)?"":c.getString(2)).put("merchant",c.getString(3)).put("category",c.getString(4)).put("type",c.getString(5)).put("cents",c.getLong(6)).put("channel",c.isNull(7)?"":c.getString(7)).put("project",c.isNull(8)?"":c.getString(8)).put("note",c.isNull(9)?"":c.getString(9));
+   return new JSONObject().put("id",c.getLong(0)).put("date",c.getString(1)).put("time",c.isNull(2)?"":c.getString(2)).put("merchant",c.getString(3)).put("category",c.getString(4)).put("type",c.getString(5)).put("cents",c.getLong(6)).put("channel",c.isNull(7)?"":c.getString(7)).put("project",c.isNull(8)?"":c.getString(8)).put("note",c.isNull(9)?"":c.getString(9)).put("reimbursable",c.getInt(10)!=0);
   }catch(Exception e){return null;}
  }
  void applyFields(SQLiteDatabase d,long pc,JSONObject f){
   JSONObject r=mirrorRow(pc);if(r==null)return;
   try{
+   if(f.has("reimbursable"))r.put("reimbursable",f.optBoolean("reimbursable"));
    if(f.has("note"))r.put("note",f.optString("note"));
    if(f.has("merchant"))r.put("merchant",f.optString("merchant"));
    if(f.has("category"))r.put("category",f.optString("category"));
@@ -46,7 +48,7 @@ class Store extends LocalStore{
    if(f.has("date"))r.put("date",f.optString("date"));
    if(f.has("time"))r.put("time",f.optString("time"));
    if(f.has("amount"))r.put("cents",cents(f.optString("amount")));
-   d.execSQL("UPDATE mirror SET day=?,clock=?,merchant=?,category=?,kind=?,cents=?,channel=?,project=?,memo=? WHERE id=?",new Object[]{r.getString("date"),r.optString("time"),r.getString("merchant"),r.getString("category"),r.optString("type","支出"),r.getLong("cents"),r.optString("channel"),r.optString("project"),r.optString("note"),pc});
+   d.execSQL("UPDATE mirror SET day=?,clock=?,merchant=?,category=?,kind=?,cents=?,channel=?,project=?,memo=?,reimbursable=? WHERE id=?",new Object[]{r.getString("date"),r.optString("time"),r.getString("merchant"),r.getString("category"),r.optString("type","支出"),r.getLong("cents"),r.optString("channel"),r.optString("project"),r.optString("note"),reimbursable(r)?1:0,pc});
   }catch(Exception ignored){}
  }
  void applyOverride(long pc){
@@ -68,7 +70,12 @@ class Store extends LocalStore{
      boolean removing=false;
      try(Cursor e=db.rawQuery("SELECT op FROM edits WHERE pc=?",new String[]{""+id})){if(e.moveToFirst()&&"remove".equals(e.getString(0)))removing=true;}
      if(removing)continue;
-     db.execSQL("INSERT OR REPLACE INTO mirror VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{id,x.getString("date"),x.optString("time"),x.getString("merchant"),x.getString("category"),x.optString("type","支出"),x.getLong("cents"),x.optString("channel"),x.optString("project"),x.optString("note")});
+     // Older desktop services omit this field. Preserve the local flag on their echoes.
+     if(!x.has("reimbursable")&&"支出".equals(x.optString("type","支出"))){
+      JSONObject existing=mirrorRow(id);
+      if(existing!=null&&reimbursable(existing))x.put("reimbursable",true);
+     }
+     db.execSQL("INSERT OR REPLACE INTO mirror VALUES(?,?,?,?,?,?,?,?,?,?,?)",new Object[]{id,x.getString("date"),x.optString("time"),x.getString("merchant"),x.getString("category"),x.optString("type","支出"),x.getLong("cents"),x.optString("channel"),x.optString("project"),x.optString("note"),reimbursable(x)?1:0});
      JSONObject pending=null;
      try(Cursor e=db.rawQuery("SELECT fields FROM edits WHERE pc=? AND op='edit'",new String[]{""+id})){if(e.moveToFirst())pending=new JSONObject(e.getString(0));}
      if(pending!=null)applyFields(db,id,pending);
@@ -85,7 +92,7 @@ class Store extends LocalStore{
  void confirmLocal(String id,long pc,JSONObject data,String sent)throws Exception{
   SQLiteDatabase db=getWritableDatabase();db.beginTransactionNonExclusive();
   try{
-   db.execSQL("INSERT OR REPLACE INTO mirror VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{pc,data.getString("date"),data.optString("time"),data.optString("merchant"),data.optString("category","待分类"),data.optString("type","支出"),data.optLong("cents",cents(data.optString("amount"))),data.optString("channel"),data.optString("project"),data.optString("note")});
+   db.execSQL("INSERT OR REPLACE INTO mirror VALUES(?,?,?,?,?,?,?,?,?,?,?)",new Object[]{pc,data.getString("date"),data.optString("time"),data.optString("merchant"),data.optString("category","待分类"),data.optString("type","支出"),data.optLong("cents",cents(data.optString("amount"))),data.optString("channel"),data.optString("project"),data.optString("note"),reimbursable(data)?1:0});
    JSONObject current=local(id);
    if(current==null)editMirror(pc,null,true);
    else if(!current.toString().equals(sent))editMirror(pc,current,false);
@@ -103,6 +110,7 @@ class Store extends LocalStore{
    if(c.moveToFirst()&&!"remove".equals(c.getString(0)))merged=new JSONObject(c.getString(1));
   }catch(Exception ignored){}
   if(!remove&&fields!=null)try{for(Iterator<String> it=fields.keys();it.hasNext();){String k=it.next();merged.put(k,fields.get(k));}}catch(Exception ignored){}
+  if(merged.has("type")&&!"支出".equals(merged.optString("type")))merged.remove("reimbursable");
   db.execSQL("INSERT OR REPLACE INTO edits VALUES(?,?,?,?)",new Object[]{pc,remove?"remove":"edit",merged.toString(),System.currentTimeMillis()});
   if(remove)db.execSQL("DELETE FROM mirror WHERE id=?",new Object[]{pc});else applyFields(db,pc,merged);
   schedule();

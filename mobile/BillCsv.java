@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 
 final class BillCsv{
  static void header(Writer out)throws IOException{
-  out.write("\ufeff日期,时间,类型,金额,分类,商户,备注,渠道,项目\r\n");
+  out.write("\ufeff日期,时间,类型,金额,分类,商户,备注,渠道,可报销,项目\r\n");
  }
  static String field(String s){
   if(s==null)return "\"\"";
@@ -15,7 +15,11 @@ final class BillCsv{
  }
  static void row(Writer out,String day,String time,String kind,long cents,String category,
                  String merchant,String note,String channel,String project)throws IOException{
+  row(out,day,time,kind,cents,category,merchant,note,channel,project,false);
+ }
+ static void row(Writer out,String day,String time,String kind,long cents,String category,
+                 String merchant,String note,String channel,String project,boolean eligible)throws IOException{
   out.write(field(day)+","+field(time)+","+field(kind)+","+BigDecimal.valueOf(cents,2).toPlainString()
-   +","+field(category)+","+field(merchant)+","+field(note)+","+field(channel)+","+field(project)+"\r\n");
+   +","+field(category)+","+field(merchant)+","+field(note)+","+field(channel)+","+field(eligible?"是":"否")+","+field(project)+"\r\n");
  }
 }

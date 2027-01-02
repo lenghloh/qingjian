@@ -107,6 +107,72 @@ public class OrderRegression {
   s.db.insertLocal(id,o);
   if(id.equals("mirror"))s.db.confirmLocal(id,98,o,o.toString());
  }
+ @Test public void reimbursementUpgrade(){
+  try(android.database.sqlite.SQLiteDatabase sql=android.database.sqlite.SQLiteDatabase.create(null)){
+   sql.execSQL("CREATE TABLE mirror(id INTEGER PRIMARY KEY,day TEXT,clock TEXT,merchant TEXT,category TEXT,kind TEXT,cents INTEGER,channel TEXT,project TEXT,memo TEXT)");
+   sql.execSQL("INSERT INTO mirror(id,kind,cents,memo) VALUES(1,'支出',1200,'原备注')");
+   s.db.onUpgrade(sql,5,6);
+   try(android.database.Cursor c=sql.rawQuery("SELECT cents,memo,reimbursable FROM mirror",null)){
+    assertTrue(c.moveToFirst());assertEquals(1200,c.getLong(0));assertEquals("原备注",c.getString(1));assertEquals(0,c.getInt(2));
+   }
+  }
+ }
+ @Test public void reimbursementDraft(){
+  Journal.Item item=new Journal.Item();item.title="测试";item.amount="12.00";item.cat="交通";
+  s.editDraft(item,()->{});frames(250);View d=dialog().getWindow().getDecorView();
+  CheckBox box=(CheckBox)text(d,"可报销");assertFalse(box.isChecked());box.toggle();
+  tap(text(d,"保存修改"));assertTrue(item.reimbursable);
+  s.editDraft(item,()->{});frames(250);d=dialog().getWindow().getDecorView();
+  tap(text(d,"收入"));assertEquals(View.GONE,text(d,"可报销").getVisibility());
+  tap(text(d,"保存修改"));assertFalse(item.reimbursable);
+ }
+ @Test public void reimbursementTotals()throws Exception{
+  String date=s.fmt("yyyy-MM-dd",new java.util.Date());
+  sample("regular",date,"支出","餐饮",1200,"08:00");
+  sample("income",date,"收入","工资",50000,"08:00");
+  s.addStep=2;s.addType="支出";s.addCat="交通";s.addAmount="38.50";s.draw();frames(300);
+  CheckBox mark=(CheckBox)text(s.page,"可报销");assertFalse(mark.isChecked());
+  mark.toggle();tap(text(s.page,"记下这笔"));frames(200);
+  assertFalse(s.addReimbursable);assertFalse(s.db.includeReimbursable());
+  Screen.Report r=s.load();assertEquals(1200,r.gross);assertEquals(1200,r.cost);
+  assertEquals(3850,r.eligible);assertEquals(2,r.hits);assertEquals(50000,r.earn);
+  assertEquals(1200L,(long)r.dailySpend.get(date));assertFalse(r.groups.containsKey("交通"));
+  assertEquals(1200,TodayWidget.read(s.db,date).total);
+  assertEquals(1200,LedgerExport.summarize(s.db,null,null).spentCents);
+  java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+  assertEquals(3,LedgerExport.write(s.db,out));assertTrue(out.toString("UTF-8").contains("可报销"));
+  assertTrue(out.toString("UTF-8").contains("是"));
+  s.home(Screen.CALENDAR);assertEquals(1200,s.load().calendar.net[s.month.get(java.util.Calendar.DAY_OF_MONTH)]);
+  for(int p=0;p<3;p++){s.period=p;s.home(1);assertEquals(1200,s.load().gross);assertFalse(s.load().groups.containsKey("交通"));}
+  ((CheckBox)text(s.col,"计入可报销支出")).toggle();assertEquals(5050,s.load().gross);
+  assertEquals(5050,TodayWidget.read(s.db,date).total);
+  s.home(0);assertEquals(5050L,(long)s.load().dailySpend.get(date));
+  ((CheckBox)text(s.col,"计入可报销支出")).toggle();
+  Screen.Entry claim=null;for(Screen.Entry e:r.list)if(e.reimbursable)claim=e;
+  assertNotNull(claim);s.editEntry(claim);frames(200);
+  AlertDialog edit=(AlertDialog)dialog();mark=(CheckBox)text(edit.getWindow().getDecorView(),"可报销");
+  assertTrue(mark.isChecked());mark.toggle();tap(edit.getButton(-1));
+  assertEquals(5050,s.load().gross);assertEquals(0,s.load().eligible);
+ }
+ @Test public void reimbursableSync()throws Exception{
+  String date=s.fmt("yyyy-MM-dd",new java.util.Date());
+  JSONObject row=new JSONObject().put("merchant","sample").put("category","交通").put("type","支出")
+    .put("amount","12.34").put("cents",1234).put("date",date).put("reimbursable",true);
+  s.db.insertLocal("test",row);s.db.confirmLocal("test",12,row,row.toString());
+  assertEquals(0,s.load().gross);assertEquals(1234,s.load().eligible);assertTrue(s.db.mirrorRow(12).getBoolean("reimbursable"));
+  row.put("id",12);row.remove("reimbursable");
+  JSONObject page=new JSONObject().put("rows",new JSONArray().put(row)).put("next",1);
+  s.db.applyPage(page,true);assertEquals(1234,s.load().eligible);
+  s.db.editMirror(12,new JSONObject().put("reimbursable",false),false);
+  row.put("reimbursable",true);s.db.applyPage(page,true);
+  assertEquals(1234,s.load().gross);assertEquals(1234,TodayWidget.read(s.db,date).total);
+  s.db.editMirror(12,new JSONObject().put("reimbursable",true),false);
+  assertEquals(0,TodayWidget.read(s.db,date).total);
+  s.db.editMirror(12,new JSONObject().put("type","收入"),false);
+  assertEquals(0,s.load().eligible);assertEquals(1234,s.load().earn);
+  s.db.editMirror(12,new JSONObject().put("type","支出"),false);
+  assertEquals(1234,s.load().gross);
+ }
  @Test public void periodsAndGroups()throws Exception{
   sample("mirror","2024-02-29","支出","餐饮/午饭",1234,"12:20");
   sample("food","2024-02-29","支出","餐饮",200,"");

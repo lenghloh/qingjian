@@ -145,11 +145,11 @@ public final class PayReview extends BroadcastReceiver {
   JSONObject d=get(a.db,id);
   if(d==null){a.say("这笔已处理");return;}
   Journal.Item x=new Journal.Item();
-  x.cat=d.optString("category");x.amount=d.optString("amount");x.title=d.optString("merchant");x.time=d.optString("time");x.date=d.optString("date");
+  x.reimbursable=Store.reimbursable(d);x.cat=d.optString("category");x.amount=d.optString("amount");x.title=d.optString("merchant");x.time=d.optString("time");x.date=d.optString("date");
   a.editDraft(x,()->{
    try{
     d.put("amount",x.amount).put("cents",x.cents()).put("merchant",x.title).put("category",x.cat)
-     .put("date",x.date).put("time",x.time).put("note",x.memo).put("type",x.kind);
+     .put("date",x.date).put("time",x.time).put("note",x.memo).put("type",x.kind).put("reimbursable",x.reimbursable);
     a.say(finish(a.db,id,d,false)?"已记账":"这笔已处理");a.draw();
    }catch(Exception bad){a.say("未能保存，请在待确认中重试");}
   },"确认记账");

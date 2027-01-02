@@ -42,8 +42,8 @@ function summary(){
  const db=new DatabaseSync('账本.sqlite',{readOnly:true})
  try{
  rows=db.prepare("SELECT id,data FROM items WHERE removed=0 ORDER BY json_extract(data,'$.date') DESC,id DESC LIMIT 80").all().map(({id,data})=>{
- const {date,time,merchant,category,type,cents}=JSON.parse(data)
- return {id,date,time,merchant,category,type,cents}
+ const {date,time,merchant,category,type,cents,reimbursable}=JSON.parse(data)
+ return {id,date,time,merchant,category,type,cents,reimbursable}
  })
  }finally{db.close()}
  }
@@ -142,15 +142,16 @@ function serve(req,res){
   if(!Number.isSafeInteger(b.id)||b.id<=0||!['edit','remove'].includes(b.op||'edit'))throw Error()
   if(b.op==='remove'){const [r]=ledger('remove',{id:b.id});return end(200,{ok:true,result:r})}
   const input={id:b.id}
+  if(typeof b.reimbursable==='boolean')input.reimbursable=b.reimbursable
   for(const k of ['date','time','merchant','category','type','project','channel','note','amount'])if(b[k]!==undefined&&b[k]!==null)input[k]=String(b[k])
   const [r]=ledger('edit',input)
   return end(200,r&&r.status==='edit'?{ok:true,result:r}:{ok:false,result:r||null})
  }
  const batch=JSON.parse(s)
  if(!Array.isArray(batch)||batch.length>30)throw Error()
- const input=batch.map(({ref,date,time,merchant,category,type,channel,amount,note,project,confirmDistinct})=>{
+ const input=batch.map(({ref,date,time,merchant,category,type,channel,amount,note,project,reimbursable,confirmDistinct})=>{
  if(typeof ref!=='string'||!/^[a-f0-9-]{36}$/.test(ref))throw Error()
- return {ref,date,time,merchant,category,type:type||'支出',channel,amount,note:typeof note==='string'?note.slice(0,200):'手机记账',project:typeof project==='string'?project:'',confirmDistinct:confirmDistinct===true}
+ return {ref,date,time,merchant,category,reimbursable:reimbursable===true,type:type||'支出',channel,amount,note:typeof note==='string'?note.slice(0,200):'手机记账',project:typeof project==='string'?project:'',confirmDistinct:confirmDistinct===true}
  })
  if(!input.length)return end(200,[])
  const result=add(input)

@@ -78,13 +78,16 @@ public final class TodayWidget extends AppWidgetProvider {
 
  static Summary read(Store db,String day){
   Summary s=new Summary();
-  String sql="SELECT kind,category,cents,clock,merchant,memo,NULL FROM mirror WHERE day=? UNION ALL SELECT NULL,NULL,NULL,NULL,NULL,NULL,data FROM entries WHERE day=? AND "+Store.LOCAL_ROWS;
+  boolean include=db.includeReimbursable();
+  String sql="SELECT kind,category,cents,clock,merchant,memo,NULL,reimbursable FROM mirror WHERE day=? UNION ALL SELECT NULL,NULL,NULL,NULL,NULL,NULL,data,NULL FROM entries WHERE day=? AND "+Store.LOCAL_ROWS;
   try(Cursor c=db.getReadableDatabase().rawQuery(sql,new String[]{day,day})){
    while(c.moveToNext()){
     if(c.isNull(6)){
+     if(!include&&c.getInt(7)!=0)continue;
      s.add(c.getString(0),c.getString(1),c.getLong(2),c.getString(3),c.getString(4),c.getString(5));
     }else try{
      JSONObject j=new JSONObject(c.getString(6));
+     if(!include&&Store.reimbursable(j))continue;
      if(day.equals(j.optString("date"))){
       long cents=j.has("cents")?j.optLong("cents"):Store.cents(j.optString("amount"));
       s.add(j.optString("type","支出"),j.optString("category"),cents,j.optString("time",""),j.optString("merchant",""),j.optString("note",""));

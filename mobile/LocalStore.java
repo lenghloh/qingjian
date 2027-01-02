@@ -20,9 +20,14 @@ abstract class LocalStore extends SQLiteOpenHelper{
  static synchronized Store get(Context c){if(instance==null)instance=new Store(c.getApplicationContext());return instance;}
  final Context ctx;
  final SharedPreferences prefs;
- LocalStore(Context c){super(c,"book.db",null,5);ctx=c;prefs=c.getSharedPreferences("book",0);
+ LocalStore(Context c){super(c,"book.db",null,6);ctx=c;prefs=c.getSharedPreferences("book",0);
  }
  abstract void schedule();
+ boolean includeReimbursable(){return prefs.getBoolean("includeReimbursable",false);}
+ void includeReimbursable(boolean include){prefs.edit().putBoolean("includeReimbursable",include).apply();}
+ static boolean reimbursable(JSONObject item){
+  return "支出".equals(item.optString("type","支出"))&&item.optBoolean("reimbursable",false);
+ }
  // 账单一经写入即生效，兼容旧版使用的“待同步”值。
  static final String LOCAL_ROWS="state IN ('本机','待同步')";
  static String removedKey(boolean income){return income?"removedCategories.in":"removedCategories.out";}
@@ -35,7 +40,7 @@ abstract class LocalStore extends SQLiteOpenHelper{
  static void tables(SQLiteDatabase db){
   db.execSQL("CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,stamp INTEGER, data TEXT,state TEXT,day TEXT)");
   db.execSQL("CREATE TABLE IF NOT EXISTS shots(id TEXT PRIMARY KEY,stamp INTEGER,state TEXT,detail TEXT)");
-  db.execSQL("CREATE TABLE IF NOT EXISTS mirror(id INTEGER PRIMARY KEY,day TEXT,clock TEXT,merchant TEXT,category TEXT,kind TEXT,cents INTEGER,channel TEXT,project TEXT,memo TEXT)");
+  db.execSQL("CREATE TABLE IF NOT EXISTS mirror(id INTEGER PRIMARY KEY,day TEXT,clock TEXT,merchant TEXT,category TEXT,kind TEXT,cents INTEGER,channel TEXT,project TEXT,memo TEXT,reimbursable INTEGER NOT NULL DEFAULT 0)");
   db.execSQL("CREATE INDEX IF NOT EXISTS byday ON mirror(day,clock)");
   db.execSQL("CREATE INDEX IF NOT EXISTS queued ON entries(state,stamp)");
   db.execSQL("CREATE TABLE IF NOT EXISTS checkpoint(seq INTEGER)");
@@ -47,6 +52,11 @@ abstract class LocalStore extends SQLiteOpenHelper{
  public void onCreate(SQLiteDatabase db){tables(db);dayIndex(db);}
  public void onUpgrade(SQLiteDatabase db,int a,int b){
   tables(db);
+  if(a<6){
+   try(Cursor c=db.rawQuery("SELECT * FROM mirror LIMIT 0",null)){
+    if(c.getColumnIndex("reimbursable")<0)db.execSQL("ALTER TABLE mirror ADD COLUMN reimbursable INTEGER NOT NULL DEFAULT 0");
+   }
+  }
   if(a<5){
    boolean hasDay;
    try(Cursor c=db.rawQuery("SELECT * FROM entries LIMIT 0",null)){hasDay=c.getColumnIndex("day")>=0;}
@@ -79,6 +89,7 @@ abstract class LocalStore extends SQLiteOpenHelper{
   }catch(Exception e){return null;}
  }
  void updateLocal(String id,JSONObject data){
+  if(!"支出".equals(data.optString("type","支出")))data.remove("reimbursable");
   getWritableDatabase().execSQL("UPDATE entries SET data=?,state='本机',stamp=?,day=? WHERE id=?",new Object[]{data.toString(),System.currentTimeMillis(),data.optString("date"),id});
   schedule();
  }

@@ -789,7 +789,9 @@ abstract class BookActivity extends Screen{
   final TextView outBtn=label("支出",14,WHITE,true),inBtn=label("收入",14,SUB,true);
   outBtn.setGravity(Gravity.CENTER);outBtn.setPadding(0,dp(9),0,dp(9));
   inBtn.setGravity(Gravity.CENTER);inBtn.setPadding(0,dp(9),0,dp(9));
+  CheckBox claim=reimbursementBox(it.reimbursable,it.kind);
   final Runnable syncToggle=()->{
+   claim.setVisibility("支出".equals(selKind[0])?View.VISIBLE:View.GONE);
    boolean inc="收入".equals(selKind[0])||"退款".equals(selKind[0]);
    outBtn.setTextColor(inc?SUB:WHITE);outBtn.setBackground(inc?pressFillBg(0x00000000,0x140d6b5d,11):pressFillBg(GREEN,0x30ffffff,11));
    inBtn.setTextColor(inc?WHITE:SUB);inBtn.setBackground(inc?pressFillBg(GREEN,0x30ffffff,11):pressFillBg(0x00000000,0x140d6b5d,11));
@@ -847,7 +849,7 @@ abstract class BookActivity extends Screen{
   final Calendar date=calendarFor(it.date);final String[] clock={it.time};
   LinearLayout dtRow=layout(true);
   dtRow.addView(dateChip(date));space(dtRow,8);dtRow.addView(timeChip(clock));
-  body.addView(dtRow);space(body,16);
+  body.addView(dtRow);body.addView(claim);space(body,16);
 
   LinearLayout footer=layout(true);
   TextView cancel=label("取消",15,SUB,true);cancel.setGravity(Gravity.CENTER);cancel.setMinHeight(dp(48));
@@ -862,7 +864,7 @@ abstract class BookActivity extends Screen{
    if(!a.matches("[0-9]{1,9}(\\.[0-9]{1,2})?")||Double.parseDouble(a)<=0){say("请检查金额");return;}
    try{
     it.date=fmt("yyyy-MM-dd",date.getTime());it.time=clock[0];
-    it.amount=a;it.kind=selKind[0];
+    it.amount=a;it.kind=selKind[0];it.reimbursable="支出".equals(it.kind)&&claim.isChecked();
     it.cat=selCat[0].split("/",2)[0];
     it.title=title.getText().toString().trim().isEmpty()?it.cat:title.getText().toString().trim();
     it.memo=memo.getText().toString().trim();
@@ -896,11 +898,12 @@ abstract class BookActivity extends Screen{
   // 底部按钮（先声明以便汇总回调更新计数）
   final TextView saveBtn=label("确认入账",15,WHITE,true);
   final Runnable updateSummary=()->{
-   int sel=0;long outCents=0,inCents=0;
+   int sel=0;long outCents=0,inCents=0;boolean include=db.includeReimbursable();
    for(Journal.Item it:items){
     if(!it.selected)continue;
     sel++;
     try{
+     if(it.reimbursable&&!include)continue;
      long c=it.cents();
      if("收入".equals(it.kind)||"退款".equals(it.kind))inCents+=c;else outCents+=c;
     }catch(Exception ignored){}
@@ -909,7 +912,7 @@ abstract class BookActivity extends Screen{
    StringBuilder sb=new StringBuilder();
    if(outCents>0)sb.append("支出 ").append(money(outCents));
    if(inCents>0){if(sb.length()>0)sb.append(" · ");sb.append("收入 ").append(money(inCents));}
-   if(sb.length()==0)sb.append("未勾选账目");
+   if(sb.length()==0)sb.append(sel>0?"可报销 · 未计入支出":"未勾选账目");
    sumRight.setText(sb.toString());
    saveBtn.setText(sel>0?"确认入账（"+sel+" 笔）":"请先勾选账目");
    saveBtn.setBackground(sel>0?pressFillBg(GREEN,0x30ffffff,14):box(0xff9bb2ab,14));
@@ -949,7 +952,7 @@ abstract class BookActivity extends Screen{
    catPill.setPadding(dp(7),dp(2),dp(7),dp(2));
    final Runnable tintCat=()->{
     int col=catColor(it.cat);
-    catPill.setText(it.cat);
+    catPill.setText(it.reimbursable?"可报销 · "+it.cat:it.cat);
     catPill.setTextColor(Icons.blend(col,0xff122b27,0.16f));
     catPill.setBackground(box(Icons.blend(col,0xffffffff,0.85f),7));
    };
@@ -1013,7 +1016,7 @@ abstract class BookActivity extends Screen{
     String amount=String.format(Locale.US,"%.2f",cents/100.0);
     String time=it.time==null?"":it.time;
     String noteText=it.memo==null||it.memo.isEmpty()?(it.title.equals("未标明商户")?"":it.title):it.memo;
-    JSONObject o=new JSONObject().put("date",it.date).put("time",time).put("merchant",it.title).put("category",it.cat).put("type",it.kind).put("amount",amount).put("cents",cents).put("channel",source).put("project","").put("note",noteText).put("ref",id);
+    JSONObject o=new JSONObject().put("date",it.date).put("time",time).put("merchant",it.title).put("category",it.cat).put("type",it.kind).put("amount",amount).put("cents",cents).put("channel",source).put("project","").put("note",noteText).put("reimbursable",it.reimbursable).put("ref",id);
     db.insertLocal(id,o);if(n==0)month=calendarFor(it.date);n++;
    }
   }catch(Exception e){say("入账失败："+e.getMessage());}
@@ -1032,9 +1035,9 @@ abstract class BookActivity extends Screen{
    String amt=String.format(Locale.US,"%.2f",Double.parseDouble(raw));long cents=Store.cents(amt);
    if(cents<=0)throw new Exception();
    String id=UUID.randomUUID().toString();
-   JSONObject o=new JSONObject().put("date",fmt("yyyy-MM-dd",day.getTime())).put("time",fmt("HH:mm:ss",day.getTime())).put("merchant",note.isEmpty()?cat:note).put("category",cat).put("type",type).put("amount",amt).put("cents",cents).put("channel","手动记账").put("project","").put("note",note).put("ref",id);
+   JSONObject o=new JSONObject().put("date",fmt("yyyy-MM-dd",day.getTime())).put("time",fmt("HH:mm:ss",day.getTime())).put("merchant",note.isEmpty()?cat:note).put("category",cat).put("type",type).put("amount",amt).put("cents",cents).put("channel","手动记账").put("reimbursable","支出".equals(type)&&addReimbursable).put("project","").put("note",note).put("ref",id);
    db.insertLocal(id,o);
-   addStep=0;addNoteText="";addAmount="0";if(tab!=CALENDAR)tab=0;filter="";query="";flow=tab==CALENDAR?"all":"out";limit=40;month=(Calendar)day.clone();
+   addStep=0;addReimbursable=false;addNoteText="";addAmount="0";if(tab!=CALENDAR)tab=0;filter="";query="";flow=tab==CALENDAR?"all":"out";limit=40;month=(Calendar)day.clone();
    draw();say("已记下 "+cat+" "+money(cents));
    autoSend();
   }catch(Exception e){say("请输入大于 0 的金额");}

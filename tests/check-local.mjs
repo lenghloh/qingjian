@@ -16,6 +16,11 @@ for(const upgrade of [true,false]){
  const db=new DatabaseSync(':memory:')
  const record={date:'2020-12-31',time:'12:00:00',type:'支出',cents:1230,note:'测试项目'}
  if(upgrade){
+  db.exec('CREATE TABLE mirror(id INTEGER PRIMARY KEY,day TEXT,clock TEXT,merchant TEXT,category TEXT,kind TEXT,cents INTEGER,channel TEXT,project TEXT,memo TEXT)')
+  db.exec("INSERT INTO mirror(id,kind,cents) VALUES(5,'支出',100)")
+  db.exec(sql(store,'ALTER TABLE mirror'))
+  assert.equal(db.prepare('SELECT reimbursable FROM mirror WHERE id=5').get().reimbursable,0)
+  db.exec('DELETE FROM mirror')
   db.exec('CREATE TABLE entries(id TEXT PRIMARY KEY,stamp INTEGER, data TEXT,state TEXT)')
   db.prepare('INSERT INTO entries VALUES(?,?,?,?)').run('old',0,JSON.stringify(record),'待同步')
  }
@@ -34,7 +39,7 @@ for(const upgrade of [true,false]){
  const notice=db.prepare(sql(store,'INSERT OR IGNORE INTO entries'))
  notice.run('missing',81,'{}','缺金额',record.date)
  notice.run('notice',82,JSON.stringify(record),'本机',record.date)
- db.exec("INSERT INTO mirror VALUES(11,'2020-10-01','14:20:00','商户','购物','支出',200,'微信支付','','已在手机保存')")
+ db.exec("INSERT INTO mirror VALUES(11,'2020-10-01','14:20:00','商户','购物','支出',200,'微信支付','','已在手机保存',1)")
  assert.equal(select().length,76+Number(upgrade))
  const edited={...record,date:'2021-01-01',note:'新备注'}
  db.prepare(sql(store,'UPDATE entries SET data=')).run(JSON.stringify(edited),90,edited.date,'id1')
@@ -43,6 +48,7 @@ for(const upgrade of [true,false]){
  const exported=db.prepare(all).all()
  assert.equal(exported.length,76+Number(upgrade))
  assert.deepEqual(JSON.parse(exported[0].data),edited)
+ assert.equal(exported.at(-1).reimbursable,1)
  assert.equal(exported.at(-1).memo,'已在手机保存')
  let batches=[]
  for(;;){

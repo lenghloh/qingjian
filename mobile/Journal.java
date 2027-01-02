@@ -49,6 +49,7 @@ final class Journal {
   return "待分类";
  }
  static class Item{
+  boolean reimbursable;
   String title="",cat="",memo="",amount="",kind="支出",date=LocalDate.now().toString(),time="";
   boolean selected=true,warning=false;
   long cents(){return new java.math.BigDecimal(amount).movePointRight(2).longValueExact();}
