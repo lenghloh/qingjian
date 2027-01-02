@@ -19,7 +19,7 @@ public class Main extends BookActivity{
    hideSoft();tab=0;clearSubpages();clearSelection();
    filter=query="";flow="out";motionPage=false;limit=40;
    if(TodayWidget.OPEN.equals(action)){month=Calendar.getInstance();tab=0;addStep=0;return;}
-   addStep=1;addReimbursable=false;addType=QuickWidget.IN.equals(action)?"收入":"支出";
+   addProject=null;addStep=1;addReimbursable=false;addType=QuickWidget.IN.equals(action)?"收入":"支出";
    addAmount="0";addCat=addNoteText="";addDate=Calendar.getInstance();
   };
   if(addStep==2&&(!"0".equals(addAmount)||!addNoteText.isEmpty())){

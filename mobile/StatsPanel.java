@@ -90,6 +90,11 @@ final class StatsPanel {
    TextView title=ui.label(ui.filter+" · "+kind+" "+a.hits+" 笔",15,INK,true);ui.fit(title);ui.fill(row,title);
    ui.col.addView(row);ui.space(ui.col,8);
    ui.col.addView(ui.num(ui.label(ui.money(a.groups.getOrDefault(ui.filter,0L)),23,ui.statsIncome?GREEN:SPENT_TEXT,true)));
+   if(a.parts.size()>1||!a.parts.containsKey("未细分")&&!a.parts.isEmpty()||!ui.subFilter.isEmpty()){
+    ui.space(ui.col,10);ui.col.addView(ui.label("细分构成",14,SUB,true));
+    ui.topics.breakdown(ui.col,a.parts,k->{ui.subFilter=k.equals(ui.subFilter)?"":k;ui.limit=40;ui.draw();});
+    if(!ui.subFilter.isEmpty())ui.col.addView(ui.chip(ui.subFilter+" · 清除 ×",v->{ui.subFilter="";ui.draw();}));
+   }
    ui.space(ui.col,10);return;
   }
   LinearLayout bars=ui.layout(false);bars.setBackground(ui.cardBg(22));bars.setPadding(ui.dp(12),ui.dp(12),ui.dp(12),ui.dp(12));ui.elevate(bars,1.5f);
@@ -148,7 +153,7 @@ final class StatsPanel {
    TextView name=ui.label(k,15,INK,true);name.setPadding(ui.dp(10),0,ui.dp(6),0);ui.fit(name);ui.fill(row,name);
    TextView pct=ui.num(ui.label(n>0?String.format(Locale.US,"%.1f%%",100.0*n/positive):"退回",12,MUTED,false));pct.setPadding(0,0,ui.dp(10),0);row.addView(pct);
    row.addView(ui.num(ui.label(ui.money(n)+" ›",15,GREEN,true)));
-   row.setOnClickListener(v->{ui.filter=k;ui.limit=40;ui.draw();});
+   row.setOnClickListener(v->{ui.filter=k;ui.subFilter="";ui.limit=40;ui.draw();});
    if(ui.period==MONTHLY)row.setOnLongClickListener(v->{ui.deleteCategory(k);return true;});
    ui.pressable(row);card.addView(row,ui.size(-1,ui.dp(50)));
   }

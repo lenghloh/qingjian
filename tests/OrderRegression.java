@@ -817,7 +817,7 @@ public class OrderRegression {
    assertNotNull(next);assertSame(base.getParent(),next.getParent());
    assertEquals(.1f,next.progress,.001f);assertTrue(next.staging);
    assertNotNull(text(next,"选择截图"));assertNotNull(text(next,"取消"));
-   assertNotNull(text(next,"粘贴文字"));assertNotNull(text(next,"管理"));
+   assertNotNull(text(next,"粘贴文字"));assertNull(text(next,"管理"));assertNotNull(text(next,"添加分类"));
    float x=next.xRatio,y=next.yRatio;
    entryTouch(button,MotionEvent.ACTION_UP,.55f);
    assertSame(next,s.page);assertFalse(next.staging);assertNull(s.staged);
@@ -865,7 +865,7 @@ public class OrderRegression {
    frames(1000);assertEquals(0,s.addStep);assertNull(s.reveal);assertNotNull(text(s.page,"动画时长"));
    s.onBackPressed();frames(300);assertFalse(s.motionPage);
    assertTrue(((View)text(s.page,"记一笔").getParent()).performClick());
-   assertEquals(900,s.reveal.getDuration());frames(1000);assertNotNull(text(s.page,"管理"));
+   assertEquals(900,s.reveal.getDuration());frames(1000);assertNull(text(s.page,"管理"));assertNotNull(text(s.page,"添加分类"));
    s.onBackPressed();assertEquals(900,s.reveal.getDuration());frames(1000);
    tap((View)text(s.page,"交互动效").getParent());tap(text(s.page,"恢复默认"));
    assertEquals(600,s.entryMs());
@@ -889,9 +889,88 @@ public class OrderRegression {
  Dialog dialog(){return ShadowDialog.getLatestDialog();}
  void tap(View v){assertNotNull(v);assertTrue(v.performClick());waitMs(100);}
  TextView text(View v,String title){return find(v,TextView.class,title);}
+ @Test public void restoreFromAdd(){
+  s.addStep=1;s.draw();frames(240);assertNull(text(s.page,"管理"));
+  s.categoryForm("餐饮",false,s::draw);tap(text(sheetView(),"删除分类"));tap(text(sheetView(),"删除"));
+  tap((View)text(root(),"添加分类").getParent());Dialog add=dialog();tap(text(sheetView(),"已删除（1）"));
+  ListView list=find(sheetView(),ListView.class,null);tap(text(list.getAdapter().getView(0,null,list),"恢复"));
+  assertTrue(java.util.Arrays.asList(s.visibleCats(false)).contains("餐饮"));
+  assertTrue(add.isShowing());assertNotNull(text(add.getWindow().getDecorView(),"添加支出分类"));
+ }
+ @Test public void childCats()throws Exception{
+  assertEquals(8,Topics.subs(s.db,"Cosplay").size());assertTrue(Topics.subs(s.db,"餐饮").isEmpty());
+  s.topics.subForm("Cosplay","",n->{});find(sheetView(),EditText.class,null).setText("道具");tap(text(sheetView(),"保存"));
+  assertTrue(Topics.subs(s.db,"Cosplay").contains("道具"));
+  s.topics.subForm("Cosplay","道具",n->{});tap(text(sheetView(),"删除"));
+  assertFalse(Topics.subs(s.db,"Cosplay").contains("道具"));
+  for(boolean choose:new boolean[]{true,false}){
+   s.addStep=2;s.addCat="Cosplay";s.addAmount="12";s.draw();frames(100);
+   tap(text(s.col,"假发"));if(!choose)tap(text(s.col,"假发"));
+   assertEquals(choose?"Cosplay/假发":"Cosplay",s.addCat);
+   tap(text(s.page,"记下这笔"));frames(200);
+  }
+  s.home(1);s.filter="Cosplay";s.draw();frames(120);
+  assertEquals(2400L,(long)s.load().groups.get("Cosplay"));assertEquals(2,s.load().parts.size());
+  assertNotNull(text(s.col,"细分构成"));tap(text(s.col,"假发 "+s.money(1200)));assertEquals(1,s.load().hits);
+  Screen.Entry e=s.load().list.get(0);assertEquals("Cosplay/假发",e.category);
+  s.entrySheets.editEntry(e);tap(text(sheetView(),"保存"));assertEquals("Cosplay/假发",s.db.local(e.localId).getString("category"));
+  Journal.Item item=new Journal.Item();item.title="道具";item.cat=e.category;item.amount="33";item.project="测试";
+  s.editDraft(item,()->{});tap(text(sheetView(),"保存修改"));assertEquals(e.category,item.cat);assertEquals("测试",item.project);
+  Topics.setSubs(s.db,"Cosplay",java.util.Collections.emptyList());assertTrue(Topics.subs(s.db,"Cosplay").isEmpty());
+ }
+ @Test public void topicBooks()throws Exception{
+  Store d=s.db;
+  Topics.put(d,"角色甲",false,java.util.Collections.emptyList(),false);
+  for(String n:new String[]{"漫展","外拍"})Topics.put(d,n,true,java.util.Arrays.asList("角色甲"),false);
+  sample("gear","2024-02-29","支出","Cosplay/假发",68000,"10:00");
+  sample("mirror","2025-03-02","支出","交通",2100,"10:00");
+  s.selected.add("L:gear");s.applyBatchEdit("",null,null,false,"角色甲");
+  s.selected.add("#98");s.applyBatchEdit("",null,null,false,"漫展");
+  assertEquals("漫展",d.mirrorRow(98).getString("project"));
+  s.selected.add("#98");s.applyBatchEdit("",null,null,false,"");assertEquals("",d.mirrorRow(98).getString("project"));
+  s.selected.add("#98");s.applyBatchEdit("",null,null,false,"漫展");
+  Topics.activate(d,"漫展");
+  s.saveQuick("支出","餐饮","19","午餐",java.util.Calendar.getInstance());
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).apply();long t=System.currentTimeMillis();
+  PayReview.accept(d,true,"p","支付宝",t,t,new String[]{"10","地铁","交通"});
+  assertEquals("漫展",d.local("p").getString("project"));
+  Topics.Book book=s.topics.load("漫展");assertEquals(5000L,book.totals.get("漫展").cost);
+  assertEquals(68000L,book.totals.get("角色甲").cost);assertEquals(34000L,book.perUse("角色甲"));
+  assertEquals(2,book.events("角色甲").size());assertEquals(3,book.rows.size());
+  java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+  LedgerExport.write(d,out);String csv=out.toString("UTF-8");
+  assertTrue(csv.contains("角色甲")&&csv.contains("Cosplay/假发")&&csv.contains("漫展"));
+  s.topics.detail("角色甲");assertNotNull(text(sheetView(),"已出 2 次 · 装备单次摊薄 "+s.money(34000)+"/次"));dialog().dismiss();
+  d.prefs.edit().putString("activeProjectDay","1999-01-01").apply();assertEquals("",Topics.active(d));
+ }
+ @Test public void pickTopic(){
+  s.addStep=2;s.addCat="餐饮";s.draw();frames(200);
+  tap(text(s.col,"# 专题"));tap(text(sheetView(),"+ 新建"));
+  find(sheetView(),EditText.class,null).setText("新活动");tap(text(sheetView(),"单次活动"));tap(text(sheetView(),"保存"));
+  assertEquals("新活动",s.chosenProject());tap(text(s.col,"×"));assertEquals("",s.chosenProject());
+ }
+ @Test public void transferReview()throws Exception{
+  String[] wx=PagePayParser.parse("微信支付",java.util.Arrays.asList("转账成功","向小青转账","¥25.00","待对方收款"));
+  assertTrue(PagePayParser.transfer(wx));assertEquals("小青",wx[1]);assertEquals("25.00",wx[0]);
+  String[] al=PagePayParser.parse("支付宝",java.util.Arrays.asList("支付成功","转账金额：36.00元","待小简确认收款"));
+  String[] both=PagePayParser.parse("微信支付",java.util.Arrays.asList("支付成功 ¥12.00","待对方收款","收款方","小青"));
+  assertTrue(PagePayParser.transfer(both));assertEquals("12.00",both[0]);assertEquals("小青",both[1]);
+  assertTrue(PagePayParser.transfer(al));assertEquals("小简",al[1]);assertEquals("36.00",al[0]);
+  assertTrue(PagePayParser.transfer(PagePayParser.parse("微信支付",java.util.Arrays.asList("支付成功","￥80","收款方","小青"),true)));
+  assertFalse(PayAssist.blocked("a.RemittanceResultUI"));assertFalse(PayAssist.blocked("a.TransferResultActivity"));assertTrue(PayAssist.blocked("a.TransferInputActivity"));
+  for(String bad:new String[]{"聊天","群聊","输入消息","收款成功","已收款","立即转账","验证码","退回","确认转账","红包","已收钱"})
+   assertNull(PagePayParser.parse("微信支付",java.util.Arrays.asList("转账成功","¥25",bad)));
+  Store d=s.db;long t=System.currentTimeMillis();
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,false).apply();
+  Topics.put(d,"今日",true,java.util.Collections.emptyList(),false);Topics.activate(d,"今日");
+  PayReview.accept(d,true,"wx","微信支付",t,t,wx);assertNull(d.local("wx"));
+  assertEquals("今日",PayReview.get(d,"wx").getString("project"));assertTrue(PayReview.get(d,"wx").getBoolean("personalTransfer"));
+  d.prefs.edit().putBoolean("includeTransfers",false).apply();PayReview.accept(d,true,"ali","支付宝",t,t,al);
+  assertNull(PayReview.get(d,"ali"));assertNull(d.local("ali"));
+ }
  @Test public void orderFromManagement(){
   tap((View)text(root(),"记一笔").getParent());
-  tap(text(root(),"管理"));
+  assertNull(text(root(),"管理"));s.manageCategories(false);frames(300);
   tap(text(dialog().getWindow().getDecorView(),"调整顺序"));
   View panel=dialog().getWindow().getDecorView();
   ListView list=find(panel,ListView.class,null);assertNotNull(list);

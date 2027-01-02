@@ -42,11 +42,14 @@ public final class PayAssist extends AccessibilityService {
   if("com.unionpay".equals(pkg))return "云闪付";
   return null;
  }
+ static boolean transferResult(String name){
+  return name.matches("(?i).*(remittance|transfer)(pay|money|payment|order)?(result|success|finish|complete).*");
+ }
  static boolean blocked(String name){
-  return name.matches("(?i).*(chatting|conversation|chatui|messaging|password|passwd|edittext|keyboard|redpacket|luckymoney|remittance|transfer|billlist|billdetail|transactionlist|qrcode|paycode|receivecode|cashierinput).*");
+  return name.matches("(?i).*(chatting|conversation|chatui|messaging|password|passwd|edittext|keyboard|redpacket|luckymoney|redenvelope|transferinput|remittanceinput|billlist|billdetail|transactionlist|qrcode|paycode|receivecode|cashierinput).*")||name.matches("(?i).*(remittance|transfer).*")&&!transferResult(name);
  }
  static boolean resultClass(String name){
-  return name.matches("(?i).*(pay|wallet|trade|cashier|transaction|receipt).*(success|result|finish|orderinfo|complete|receipt).*");
+  return transferResult(name)||name.matches("(?i).*(pay|wallet|trade|cashier|transaction|receipt).*(success|result|finish|orderinfo|complete|receipt).*");
  }
  public void onAccessibilityEvent(AccessibilityEvent e){
   try{
@@ -65,7 +68,7 @@ public final class PayAssist extends AccessibilityService {
    if(state&&!cls.startsWith("android.")&&!cls.startsWith("androidx.")&&!cls.equals(activity)){
     generation++;activity=cls;announced=false;
    }
-   if(blocked(activity))return;
+   if(blocked(activity)||transferResult(activity)&&!PayReview.transfers(Store.get(this)))return;
    // Do not inspect click text, message bodies or editable fields.
    if(state&&!cls.startsWith("android.widget."))for(CharSequence title:e.getText()){
     if(title!=null&&title.length()<=12&&PagePayParser.heading(title.toString()))announced=true;
@@ -146,7 +149,8 @@ public final class PayAssist extends AccessibilityService {
    List<String> lines=new ArrayList<>();
    if(!collect(root,lines,0,new int[]{200}))return null;
    if((explicit||announced&&resultClass(activity))&&!lines.stream().anyMatch(PagePayParser::heading))lines.add(0,"支付成功");
-   return PagePayParser.parse(channel(pkg),lines);
+   String[] parsed=PagePayParser.parse(channel(pkg),lines,transferResult(activity));
+   return PagePayParser.transfer(parsed)&&!PayReview.transfers(Store.get(this))?null:parsed;
   }finally{root.recycle();}
  }
  void save(long token,String[] f)throws Exception{
@@ -188,7 +192,7 @@ public final class PayAssist extends AccessibilityService {
    },400,TimeUnit.MILLISECONDS);
   }else if(allowShot(token,shotSession,now,lastShot)&&safeDisplay(token)){
    shotSession=token;lastShot=SystemClock.elapsedRealtime();
-   Capture.request(this,token);
+   Capture.request(this,token,PagePayParser.transfer(f));
   }
  }
  boolean safeDisplay(long token){
@@ -204,7 +208,7 @@ public final class PayAssist extends AccessibilityService {
  }
  // Keep API 30 classes out of the service loaded by older Android versions.
  static final class Capture {
-  static void request(PayAssist a,long token){
+  static void request(PayAssist a,long token,boolean transfer){
    TakeScreenshotCallback callback=new TakeScreenshotCallback(){
     public void onFailure(int code){}
     public void onSuccess(ScreenshotResult result){
@@ -221,7 +225,7 @@ public final class PayAssist extends AccessibilityService {
       }
       if(soft==null||!a.active(token))return;
       String text=Ocr.recognize(a,soft);
-      String[] f=PagePayParser.parse(channel(a.pkg),Arrays.asList(text.split("[\\r\\n]+")));
+      String[] f=PagePayParser.parse(channel(a.pkg),Arrays.asList(text.split("[\\r\\n]+")),transfer||transferResult(a.activity));
       if(a.active(token)&&f!=null&&!f[0].isEmpty())a.save(token,f);
      }catch(Exception|LinkageError|OutOfMemoryError ignored){}
      finally{if(soft!=null)soft.recycle();}

@@ -9,13 +9,13 @@ import static cn.qingjian.book.Screen.*;
 final class Sheet {
  final Screen ui;
  final Dialog dialog;
- final LinearLayout actions;
+ final LinearLayout actions,header;
 
  Sheet(Screen ui,String title,String subtitle,View content){
   this.ui=ui;
   LinearLayout root=ui.layout(false);
   dialog=ui.m().sheetDialog(root,true);
-  root.addView(ui.m().sheetHeader(null,title,subtitle,v->dialog.dismiss()));
+  header=ui.m().sheetHeader(null,title,subtitle,v->dialog.dismiss());root.addView(header);
   if(!(content instanceof ListView || content instanceof ScrollView)){
    ScrollView scroll=new ScrollView(ui);
    scroll.addView(content);

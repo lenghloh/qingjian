@@ -51,6 +51,9 @@ abstract class Screen extends Activity{
  }
  // 记一笔
  boolean addReimbursable;
+ final Topics topics=new Topics(this);
+ String addProject=null,subFilter="";
+ String chosenProject(){return addProject==null?Topics.active(db):addProject;}
  int addStep=0;String addCat="",addType="支出",addAmount="0",addNoteText="";Calendar addDate=Calendar.getInstance();EditText addNote;TextView addAmountView;
  static int INK=0xff122b27,SUB=0xff4b635e,MUTED=0xff566e69,GREEN=0xff0d6b5d,GREEN_DARK=0xff0a594d,MINT=0xffe4f4ee,MINT_DEEP=0xffd0ebe1,LIME=0xffd4fba8,BG=0xfff4f7f5,SUBTLE=0xffedf3f0,LINE=0xffe1ebe6,SPENT=0xffc85d2c,SPENT_TEXT=0xff9a4018,SPENT_BG=0xfffdf1ea;
  static int HERO_START=0xff0a463e,HERO_MID=0xff0d5b4f,HERO_END=0xff126c5d,HERO_SHADE=0x30012f29,HERO_SUB=0xffe0f3ec;
@@ -186,7 +189,7 @@ abstract class Screen extends Activity{
   boolean entry=shotsFromAdd;clearSubpages();
   if(entry){addStep=1;draw();}else home(3);
  }
- void home(int index){clearSubpages();clearSelection();tab=index;filter="";query="";flow=index==0?"out":"all";limit=40;addStep=0;draw();}
+ void home(int index){subFilter="";clearSubpages();clearSelection();tab=index;filter="";query="";flow=index==0?"out":"all";limit=40;addStep=0;draw();}
  void hideSoft(){try{InputMethodManager im=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(im!=null&&getCurrentFocus()!=null)im.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(),0);}catch(Exception ignored){}}
  // Keep the previous page only while the circular transition is visible.
  static final class EntryPage extends LinearLayout{
@@ -347,7 +350,6 @@ abstract class Screen extends Activity{
    if(addStep==1&&tab==CALENDAR)head.addView(chip(fmt("M月d日 E",addDate.getTime()),null));
    boolean preview=motionPage&&tab==3;
    if(preview)head.addView(chip("仅预览",null));
-   else if(addStep==1){space(head,6);head.addView(chip("管理",v->manageCategories(false)));}
    ScrollView sc=preview?new ScrollView(this){
     @Override public boolean dispatchTouchEvent(MotionEvent event){return true;}
    }:new ScrollView(this);
@@ -451,7 +453,7 @@ abstract class Screen extends Activity{
    returnOffset=currentList.getChildAt(0).getTop();
   }
   if(settingsScroll!=null)returnScroll=settingsScroll.getScrollY();
-  clearSelection();fromNav=true;addReimbursable=false;addStep=1;addType="支出";addAmount="0";addNoteText="";addCat="";
+  addProject=null;clearSelection();fromNav=true;addReimbursable=false;addStep=1;addType="支出";addAmount="0";addNoteText="";addCat="";
   addDate=entryDate();
   drawPage(1);
  }
@@ -554,6 +556,7 @@ abstract class Screen extends Activity{
   if(detailPage){head.addView(chip("‹  我的",v->home(3)));space(head,12);}
   TextView title=label(detailPage?(motionPage?"交互动效":editionTitle()):tab==0?"青简":names[tab],23,INK,true);fill(head,title);
   if(tab==1){
+   head.addView(pillBtn("专题",v->topics.pick(false,null)));space(head,6);
    head.addView(pillBtn(period==DAILY?"今天":period==YEARLY?"今年":"本月",v->{month=Calendar.getInstance();home(1);}));
   }else if(tab<=CALENDAR){
    if(!globalSearch())head.addView(num(chip(fmt("yyyy年M月",month.getTime())+" ▾",v->pickMonth())));
@@ -712,13 +715,13 @@ abstract class Screen extends Activity{
   top.setBackground(pressFillBg(small?MINT:Color.TRANSPARENT,0x200d6b5d,18));
   top.setPadding(dp(small?6:0),dp(3),dp(8),dp(3));
   top.addView(new Icons.CatIcon(this,addCat,catColor(addCat)),size(side,side));space(top,8);
-  TextView name=label(addCat,small?15:18,INK,true);fit(name);fill(top,name);
+  TextView name=label(Topics.parent(addCat),small?15:18,INK,true);fit(name);fill(top,name);
   TextView kind=label(addType,13,income?GREEN:SPENT_TEXT,true);
   kind.setBackground(box(income?MINT:SPENT_BG,10));kind.setPadding(dp(9),dp(5),dp(9),dp(5));
   top.addView(kind);space(top,8);top.addView(label("▾",15,MUTED,false));
   top.setContentDescription("切换分类，"+addType+"，"+addCat);
-  top.setOnClickListener(v->pickCategory(addCat,income,(cat,inc)->{
-   addCat=cat;addType=inc?"收入":"支出";
+  top.setOnClickListener(v->pickCategory(Topics.parent(addCat),income,(cat,inc)->{
+   if(!Topics.parent(addCat).equals(cat))addCat=cat;addType=inc?"收入":"支出";
    if(inc)addReimbursable=false;
    draw();
   }));
@@ -737,6 +740,7 @@ abstract class Screen extends Activity{
   addAmountView.setGravity(Gravity.CENTER_VERTICAL);addAmountView.setContentDescription("金额 "+addAmount+" 元");
   moneyRow.addView(addAmountView,new LinearLayout.LayoutParams(0,dp(small?52:66),1));
   panel.addView(moneyRow);space(panel,small?0:9);entryLine(panel);
+  LinearLayout subRow=layout(false);topics.subRow(subRow,addCat,false,n->addCat=n);panel.addView(subRow);
   LinearLayout note=layout(true);note.addView(new Icons.Glyph(this,"pencil",GREEN),size(dp(19),dp(19)));space(note,9);
   addNote=new EditText(this);addNote.setHint("添加备注");addNote.setContentDescription("备注");addNote.setText(addNoteText);
   addNote.setSingleLine(true);addNote.setTextSize(16);addNote.setTextColor(INK);addNote.setHintTextColor(MUTED);
@@ -756,7 +760,11 @@ abstract class Screen extends Activity{
   LinearLayout meta=layout(true);
   String[] time={fmt("HH:mm:ss",addDate.getTime())};
   entryMeta(meta,dateChip(addDate),"日历",true);space(meta,6);entryMeta(meta,timeChip(time,addDate),"clock",false);
-  panel.addView(meta);col.addView(panel);space(col,small?8:20);
+  LinearLayout project=layout(true);topics.chip(project,chosenProject(),false,n->addProject=n);
+  if(getResources().getConfiguration().screenWidthDp<370&&!chosenProject().isEmpty()){
+   panel.addView(meta);panel.addView(project);
+  }else{space(meta,5);meta.addView(project);panel.addView(meta);}
+  col.addView(panel);space(col,small?8:20);
   col.addView(new View(this),new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout keys=layout(false);LinearLayout row=null;String[] ks={"1","2","3","4","5","6","7","8","9",".","0","⌫"};
   for(int i=0;i<ks.length;i++){
@@ -821,6 +829,8 @@ abstract class Screen extends Activity{
   String key(){return local()?"L:"+localId:"#"+pc;}
  }
  static class Report{
+  Topics.Book book;
+  final Map<String,Long> parts=new LinkedHashMap<>();
   DayBook calendar;
   boolean totalsOnly;
   long gross,refund,unknownTime,eligible;boolean include;
@@ -832,6 +842,7 @@ abstract class Screen extends Activity{
   ArrayList<String> keys;
  }
  void accept(Report a,Entry e){
+  if(a.book!=null){a.book.add(e,a.include);return;}
   if(tab==0&&!SearchPanel.matches(e,query))return;
   boolean excluded=e.reimbursable&&!a.include;
   // Keep the transaction and its date visible even when excluded from spending.
@@ -856,6 +867,9 @@ abstract class Screen extends Activity{
    }else index=Integer.parseInt(period==YEARLY?e.date.substring(5,7):e.date.substring(8))-1;
    if(index>=0&&index<a.days.length)a.days[index]+=e.cents;
    if(filter.isEmpty()||!filter.equals(e.cat()))return;
+   String part=Topics.sub(e.category);if(part.isEmpty())part="未细分";
+   a.parts.put(part,a.parts.getOrDefault(part,0L)+e.cents);
+   if(!subFilter.isEmpty()&&!part.equals(subFilter))return;
   }else{
    if(!excluded&&"支出".equals(e.kind))a.groups.put(e.cat(),a.groups.getOrDefault(e.cat(),0L)+e.cents);
    if(tab==0&&!flow.equals("all")&&!(flow.equals("in")?"收入":"支出").equals(e.kind))return;
@@ -983,6 +997,10 @@ abstract class Screen extends Activity{
   root.addView(list,new LinearLayout.LayoutParams(-1,0,1));
   col=layout(false);
   if(tab==0){
+   String active=Topics.active(db);
+   if(query.isEmpty()&&!selecting&&!active.isEmpty()){
+    col.addView(chip("今日自动归入："+active+" · 结束",v->{Topics.activate(db,"");draw();}));space(col,6);
+   }
    if(query.isEmpty()&&!selecting&&m().supportsScanReview()){
     long n=PayReview.count(db);
     if(n>0){
@@ -1180,7 +1198,7 @@ abstract class Screen extends Activity{
   edit.putString(incomeSide()?"categoryOrder.in":"categoryOrder",new JSONArray(order).toString()).apply();
  }
  int catColor(String cat){
-  int i=Journal.index(cat);
+  cat=Topics.parent(cat);int i=Journal.index(cat);
   if(i>=0)return PALETTE[i%PALETTE.length];
   return "待分类".equals(cat)?MUTED:PALETTE[Math.floorMod(cat.hashCode(),PALETTE.length)];
  }
@@ -1304,9 +1322,11 @@ abstract class Screen extends Activity{
  }
  void performBatchDelete(){applySelection(selected,null,true,null);}
  void batchEdit(){entrySheets.batchEdit();}
- void applyBatchEdit(String note,String date,String cat,boolean income){
+ void applyBatchEdit(String note,String date,String cat,boolean income){applyBatchEdit(note,date,cat,income,null);}
+ void applyBatchEdit(String note,String date,String cat,boolean income,String project){
   try{
    JSONObject f=new JSONObject();
+   if(project!=null)f.put("project",project);
    if(date!=null)f.put("date",date);
    if(cat!=null)f.put("category",cat).put("type",typeFor(cat,income,"支出"));
    if(note!=null&&!note.isEmpty())f.put("note",note);
@@ -1377,12 +1397,12 @@ abstract class Screen extends Activity{
    v.badge.setCat(cat,catColor(cat));
    String noteText=e.note==null?"":e.note.trim();
    String merch=e.merchant==null?"":e.merchant.trim();
-   boolean fromMerchant=noteText.isEmpty()&&!merch.isEmpty()&&!merch.equals(cat);
+   boolean fromMerchant=noteText.isEmpty()&&!merch.isEmpty()&&!merch.equals(cat)&&!merch.equals(e.category);
    // 备注大字在上，分类小字在下
    v.title.setText(noteText.isEmpty()?(fromMerchant?merch:"加备注"):noteText);
    v.title.setTextColor(noteText.isEmpty()&&!fromMerchant?MUTED:INK);
    int cCol=catColor(cat);
-   v.note.setText(cat);v.claim.setVisibility(e.reimbursable?View.VISIBLE:View.GONE);
+   v.note.setText(Topics.sub(e.category).isEmpty()?cat:cat+" · "+Topics.sub(e.category));v.claim.setVisibility(e.reimbursable?View.VISIBLE:View.GONE);
    v.note.setTextColor(Icons.blend(cCol,0xff122b27,0.16f));
    v.note.setBackground(box(Icons.blend(cCol,0xffffffff,0.84f),8));
   boolean plus=e.income();

@@ -103,6 +103,7 @@ final class Icons{
   Drawable vector;
   CatIcon(Context c,String cat,int color){super(c);setCat(cat,color);}
   void setCat(String next,int col){
+   if(next!=null&&next.contains("/"))next=next.split("/",2)[0];
    String key=Store.get(getContext()).prefs.getString("categoryIcon."+next,"");
    setArt(next,key,col);
   }

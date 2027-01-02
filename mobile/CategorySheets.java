@@ -22,7 +22,7 @@ final class CategorySheets {
    after.run();
   };
   if(!remove){change.run();return;}
-  Sheet.confirm(ui,"删除「"+name+"」？","历史账单和统计保留。可在「记一笔 → 管理 → 已删除」中恢复。","删除",change);
+  Sheet.confirm(ui,"删除「"+name+"」？","历史账单和统计保留。可在『添加分类 → 已删除』中恢复。","删除",change);
  }
  void categoryForm(String current,boolean incomeDefault,Runnable after){
   boolean editing=current!=null;
@@ -54,7 +54,9 @@ final class CategorySheets {
   });ui.pressable(selector);
   ui.space(body,14);body.addView(ui.label("分类名称",14,SUB,true));ui.space(body,6);
   if(editing){
-   TextView fixed=ui.label(current,17,INK,true);fixed.setPadding(ui.dp(4),ui.dp(8),0,ui.dp(8));body.addView(fixed);
+   input.setText(current);input.setSingleLine();input.setTextSize(16);input.setTextColor(INK);
+   input.setBackground(ui.box(SUBTLE,12));input.setPadding(ui.pad,ui.dp(12),ui.pad,ui.dp(12));body.addView(input);
+   LinearLayout subs=ui.layout(false);ui.topics.subRow(subs,current,true,null);body.addView(subs);
    if(!key[0].isEmpty()){
     TextView reset=ui.chip("恢复默认图标",v->{key[0]="";icon.setArt(base,"",color);});
     ui.space(body,4);body.addView(reset);
@@ -82,6 +84,16 @@ final class CategorySheets {
   ScrollView scroll=new ScrollView(ui);scroll.addView(body);
   Sheet panel=new Sheet(ui,editing?"编辑分类":"添加"+(incomeDefault?"收入":"支出")+"分类",null,scroll);
   Dialog dialog=panel.dialog;
+  if(!editing){
+   int count=ui.categories(incomeDefault).list(incomeDefault,true).length;
+   if(count>0){
+    TextView hidden=ui.chip("已删除（"+count+"）",v->manageCategories(true,0,incomeDefault,()->{
+     ui.draw();int n=ui.categories(incomeDefault).list(incomeDefault,true).length;
+     ((TextView)v).setText("已删除（"+n+"）");v.setVisibility(n==0?View.GONE:View.VISIBLE);
+    }));
+    panel.header.addView(hidden,panel.header.getChildCount()-1);
+   }
+  }
   dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
   if(editing){
    TextView del=panel.button("删除分类",false);
@@ -89,9 +101,9 @@ final class CategorySheets {
   }
   TextView save=panel.button("保存",true);dialog.show();
   save.setOnClickListener(v->{
-   String name=editing?current:input.getText().toString().trim();
+   String name=input.getText().toString().trim();
    SharedPreferences.Editor edit=ui.db.prefs.edit();
-   if(!editing){
+   if(!editing||!name.equals(current)){
     Categories cats=ui.categories(side[0]);String error=cats.error(name,side[0]);
     if(error!=null){
      // 错误提示只停留几秒，随后自动消失
@@ -101,6 +113,12 @@ final class CategorySheets {
     }
     // 只进入所选侧的自定义列表，不影响另一侧；被删除过的同名分类会自动恢复
     boolean restoring=cats.removed.contains(name);
+    if(editing){
+     Set<String> hidden=new LinkedHashSet<>(ui.db.hidden(incomeDefault));hidden.add(current);
+     edit.putStringSet(LocalStore.removedKey(incomeDefault),hidden);
+     if(side[0]==incomeDefault)cats.removed.add(current);
+     Topics.setSubs(ui.db,name,Topics.subs(ui.db,current));
+    }
     ui.placeCustom(name,side[0]);
     cats.removed.remove(name);edit.putStringSet(LocalStore.removedKey(side[0]),cats.removed);
     if(restoring)ui.say("已恢复分类 "+name);
@@ -113,15 +131,15 @@ final class CategorySheets {
   });
  }
  void manageCategories(boolean archived){manageCategories(archived,0);}
- void manageCategories(boolean archived,int firstRow){
-  boolean income=ui.incomeSide();
+ void manageCategories(boolean archived,int firstRow){manageCategories(archived,firstRow,ui.incomeSide(),null);}
+ void manageCategories(boolean archived,int firstRow,boolean income,Runnable back){
   Categories cats=ui.categories(income);
   String[] values=archived?cats.list(income,true):ui.allCats();
   ListView list=new ListView(ui);list.setDivider(null);list.setPadding(ui.dp(14),ui.dp(6),ui.dp(14),ui.dp(4));
-  Sheet panel=new Sheet(ui,archived?"已删除的"+ui.addType+"分类":ui.addType+"分类",null,list);
+  Sheet panel=new Sheet(ui,archived?"已删除的"+(income?"收入":"支出")+"分类":ui.addType+"分类",null,list);
   Dialog dialog=panel.dialog;
   if(!archived)panel.action("添加分类",true,()->categoryForm(null,income,()->{ui.draw();manageCategories(false);}));
-  else panel.action("返回",false,()->manageCategories(false));
+  else panel.action("返回",false,()->{if(back==null)manageCategories(false);});
   if(!archived){
    LinearLayout head=ui.layout(true);
    head.addView(ui.chip("调整顺序",v->{dialog.dismiss();reorderCategories();}));
@@ -147,7 +165,7 @@ final class CategorySheets {
     ((Icons.CatIcon)row.getChildAt(0)).setCat(name,ui.catColor(name));
     ((TextView)row.getChildAt(1)).setText(name);
     Runnable refresh=()->{
-     int first=list.getFirstVisiblePosition();dialog.dismiss();ui.draw();
+     int first=list.getFirstVisiblePosition();dialog.dismiss();if(back!=null){back.run();return;}ui.draw();
      manageCategories(archived&&ui.categories(income).list(income,true).length>0,first);
     };
     row.getChildAt(2).setContentDescription((archived?"恢复":"删除")+name);

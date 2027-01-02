@@ -58,18 +58,22 @@ public class OfflineRegression {
   s.db.insertLocal("1",new JSONObject().put("date","2020-12-31").put("type","收入").put("category","稿费").put("amount","1.25").put("merchant","写作"));
   tap(text(root(),"支出"));assertNull(text(root(),"稿费"));
   s.addCustomCat("稿费",false);
-  tap(text(root(),"收入"));tap(text(root(),"管理"));
-  assertNotNull(text(dialog().getWindow().getDecorView(),"收入分类"));
-  assertNull(text(dialog().getWindow().getDecorView(),"餐饮"));
-  dialog().dismiss();
+  tap(text(root(),"收入"));assertNull(text(root(),"管理"));
   assertTrue(((View)text(root(),"稿费").getParent()).performLongClick());
   tap(text(dialog().getWindow().getDecorView(),"删除分类"));tap(text(dialog().getWindow().getDecorView(),"删除"));
   assertNull(text(root(),"稿费"));assertTrue(Arrays.asList(s.visibleCats(false)).contains("稿费"));
   assertEquals("稿费",s.db.local("1").getString("category"));
-  tap(text(root(),"管理"));tap(text(dialog().getWindow().getDecorView(),"已删除"));
+  tap((View)text(root(),"添加分类").getParent());tap(text(dialog().getWindow().getDecorView(),"已删除（1）"));
   ListView rows=find(dialog().getWindow().getDecorView(),ListView.class,null);
   View row=rows.getAdapter().getView(0,null,rows);
   tap(text(row,"恢复"));assertTrue(Arrays.asList(s.visibleCats(true)).contains("稿费"));
+ }
+ @Test public void offlineTopics()throws Exception{
+  assertEquals(8,Topics.subs(s.db,"Cosplay").size());
+  Topics.put(s.db,"外拍",true,java.util.Collections.emptyList(),false);Topics.activate(s.db,"外拍");
+  s.saveQuick("支出","Cosplay/假发","33","",Calendar.getInstance());
+  assertEquals(3300,s.topics.load("外拍").totals.get("外拍").cost);
+  s.home(3);assertNull(text(root(),"包含个人转账（进待确认）"));
  }
  @Test public void localLedger()throws Exception{
   s.saveQuick("支出","餐饮","23.55","午饭",Calendar.getInstance());

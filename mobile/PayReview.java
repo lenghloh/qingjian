@@ -15,6 +15,7 @@ import org.json.*;
 
 public final class PayReview extends BroadcastReceiver {
  static final String REVIEW="scanReview", PAGE="payPage", EDIT="cn.qingjian.book.REVIEW", ALERT="payment_review";
+ static boolean transfers(Store db){return enabled(db)&&db.prefs.getBoolean("includeTransfers",true);}
  static boolean enabled(Store db){return db.prefs.getBoolean(PAGE,false);}
  static NotificationManager manager(Store db){return db.ctx.getSystemService(NotificationManager.class);}
  static Notification.Builder notice(Store db){
@@ -44,7 +45,9 @@ public final class PayReview extends BroadcastReceiver {
  static synchronized void accept(Store db,boolean page,String id,String ch,long posted,long time,String[] f)throws Exception{
   if(!(page?enabled(db):db.prefs.getBoolean("active",false))||f==null||f.length<3)return;
   long cents=Store.cents(f[0]),now=System.currentTimeMillis();
-  boolean review=db.prefs.getBoolean(REVIEW,false);
+  boolean transfer=PagePayParser.transfer(f);
+  if(transfer&&(!page||!transfers(db)))return;
+  boolean review=transfer||db.prefs.getBoolean(REVIEW,false);
   if(cents<=0&&(!review||page))return;
   String merchant=f[1]==null||f[1].trim().isEmpty()?ch:f[1].trim();
   String category=db.recognizedCategory(f[2],false);
@@ -68,6 +71,7 @@ public final class PayReview extends BroadcastReceiver {
      String source=receipt?c.getString(1):old.optString("channel");
      long prior=receipt?c.getLong(2):old.optLong("cents");
      boolean same=ch.equals(source);
+     if(old!=null&&transfer!=old.optBoolean("personalTransfer"))continue;
      if(old!=null&&!"支出".equals(old.optString("type","支出")))continue;
      if(!same&&(old==null||merchant.equals(ch)||!merchant.equals(old.optString("merchant"))))continue;
      boolean fillAmount=same&&receipt&&prior==0&&cents>0;
@@ -88,7 +92,8 @@ public final class PayReview extends BroadcastReceiver {
     Date when=new Date(time);
     data=new JSONObject().put("ref",id).put("channel",ch).put("date",new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(when))
       .put("time",new SimpleDateFormat("HH:mm:ss",Locale.US).format(when)).put("type","支出")
-      .put("merchant",merchant).put("category",category).put("note","").put("project","").put("amount",f[0]).put("cents",cents);
+      .put("merchant",merchant).put("category",category).put("note","").put("project",Topics.active(db)).put("amount",f[0]).put("cents",cents);
+    if(transfer)data.put("personalTransfer",true);
     if(!review)sql.execSQL("INSERT INTO entries(id,stamp,data,state,day) VALUES(?,?,?,?,?)",new Object[]{id,now,data.toString(),"本机",data.optString("date")});
     sql.execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{id,now,ch,cents,review?data.toString():null});
    }
@@ -153,12 +158,12 @@ public final class PayReview extends BroadcastReceiver {
   JSONObject d=get(a.db,id);
   if(d==null){a.say("这笔已处理");return;}
   Journal.Item x=new Journal.Item();
-  x.memo=d.optString("note");x.kind=d.optString("type","支出");
+  x.project=d.optString("project");x.memo=d.optString("note");x.kind=d.optString("type","支出");
   x.reimbursable=Store.reimbursable(d);x.cat=d.optString("category");x.amount=d.optString("amount");x.title=d.optString("merchant");x.time=d.optString("time");x.date=d.optString("date");
   if(x.amount.isEmpty()&&d.optLong("cents")>0)x.amount=String.format(Locale.US,"%.2f",d.optLong("cents")/100.0);
   a.editDraft(x,()->{
    try{
-    d.put("amount",x.amount).put("cents",x.cents()).put("merchant",x.title).put("category",x.cat)
+    d.put("project",x.project).put("amount",x.amount).put("cents",x.cents()).put("merchant",x.title).put("category",x.cat)
      .put("date",x.date).put("time",x.time).put("note",x.memo).put("type",x.kind).put("reimbursable",x.reimbursable);
     boolean saved=finish(a.db,id,d,false);
     a.say(saved?"已记账":"这笔已处理");a.draw();
@@ -196,7 +201,7 @@ public final class PayReview extends BroadcastReceiver {
     card.setPadding(a.dp(12),a.dp(14),a.dp(12),a.dp(12));card.setBackground(a.cardBg(16));
     card.addView(a.num(a.label(summary(item),16,INK,true)));
     a.space(card,5);
-    card.addView(a.num(a.label(item.optString("date")+" "+item.optString("time")+" · "+item.optString("channel"),12,SUB,false)));
+    card.addView(a.num(a.label(item.optString("date")+" "+item.optString("time")+" · "+item.optString("channel")+(item.optBoolean("personalTransfer")?" · 个人转账":""),12,SUB,false)));
     LinearLayout actions=a.layout(true);a.space(card,12);card.addView(actions);
     TextView ignore=a.amountLabel("忽略",14,SUB),modify=a.amountLabel("修改",14,GREEN);
     ignore.setBackground(a.pressFillBg(SUBTLE,0x180d6b5d,14));
@@ -218,6 +223,12 @@ public final class PayReview extends BroadcastReceiver {
   panel.dialog.show();
  }
  static void settings(Main a,LinearLayout card){
+  if(enabled(a.db)){
+   Switch sw=new Switch(a);sw.setText("包含个人转账（进待确认）");sw.setTextColor(SUB);sw.setTextSize(14);
+   sw.setPadding(a.pad,0,a.pad,a.dp(6));sw.setMinHeight(a.dp(46));sw.setChecked(transfers(a.db));
+   sw.setOnCheckedChangeListener((v,checked)->a.db.prefs.edit().putBoolean("includeTransfers",checked).apply());
+   card.addView(sw);
+  }
   boolean on=a.db.prefs.getBoolean(REVIEW,false);
   LinearLayout modes=a.layout(true);modes.setPadding(a.dp(4),a.dp(4),a.dp(4),a.dp(4));
   modes.setBackground(a.box(SUBTLE,16));
@@ -253,7 +264,7 @@ public final class PayReview extends BroadcastReceiver {
    LinearLayout tips=a.layout(false);tips.setPadding(a.dp(14),0,a.dp(14),0);
    String[][] blocks={
     {"授权方式","在无障碍设置中启用「青简 · 支付页识别」，无需通知使用权。"},
-    {"本机处理","仅识别微信、支付宝、三星钱包和云闪付的支付成功页。控件缺少金额时，Android 11 及以上会尝试一次内存截图识别，截图不保存、不上传。"},
+    {"本机处理","仅识别微信、支付宝、三星钱包和云闪付的支付成功页。微信与支付宝个人转账默认只进待确认，可单独关闭。控件缺少金额时，Android 11 及以上会尝试一次内存截图识别，截图不保存、不上传。"},
     {"随时暂停","不会代你操作。受保护页面可能无法识别，建议先选「先确认再入账」核对。"}
    };
    for(String[] block:blocks){

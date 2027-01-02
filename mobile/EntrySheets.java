@@ -16,7 +16,7 @@ final class EntrySheets {
  void batchEdit(){
   if(ui.selected.isEmpty()){ui.say("先勾选要修改的账单");return;}
   boolean[] income={ui.flow.equals("in")};
-  String[] date={null},cat={null};
+  String[] date={null},cat={null},project={null};
   LinearLayout body=ui.layout(false);body.setPadding(ui.dp(20),ui.dp(12),ui.dp(20),ui.dp(4));
   body.addView(ui.label("将对选中的 "+ui.selected.size()+" 笔账单做同样修改；留空或不点的项保持不变。",12,SUB,false));ui.space(body,10);
   // 备注
@@ -47,16 +47,17 @@ final class EntrySheets {
    date[0]=ui.fmt("yyyy-MM-dd",picked.getTime());
    dateBtn.setText("  "+date[0]+"  ▾");dateBtn.setTextColor(GREEN);
   }));
-  body.addView(dr);
+  body.addView(dr);ui.space(body,8);
+  LinearLayout topic=ui.layout(true);ui.topics.chip(topic,null,true,n->project[0]=n);body.addView(topic);
   ScrollView wrap=new ScrollView(ui);wrap.addView(body);
   Sheet panel=new Sheet(ui,"批量修改 "+ui.selected.size()+" 笔",null,wrap);
   Dialog d=panel.dialog;
   panel.action("取消",false,null);
   panel.button("应用",true).setOnClickListener(v->{
    String nt=noteInput.getText().toString().trim();
-   if(nt.isEmpty()&&date[0]==null&&cat[0]==null){ui.say("没有要修改的内容");return;}
+   if(nt.isEmpty()&&date[0]==null&&cat[0]==null&&project[0]==null){ui.say("没有要修改的内容");return;}
    ui.hideSoft();d.dismiss();
-   ui.applyBatchEdit(nt,date[0],cat[0],income[0]);
+   ui.applyBatchEdit(nt,date[0],cat[0],income[0],project[0]);
   });d.show();
  }
  View noteSuggestions(final EditText target,String cat,boolean incomeSide,final boolean onWhite){
@@ -142,13 +143,13 @@ final class EntrySheets {
  }
  void quickCategory(Entry e){
   ui.pickCategory(e.cat(),e.income(),(name,income)->{
-   try{ui.m().saveEdit(e,new JSONObject().put("category",name).put("type",typeFor(name,income,e.kind)));}
+   try{ui.m().saveEdit(e,new JSONObject().put("category",name.equals(e.cat())?e.category:name).put("type",typeFor(name,income,e.kind)));}
    catch(Exception ex){ui.say("修改失败");}
   });
  }
  void editEntry(Entry e){
   LinearLayout body=ui.layout(false);body.setPadding(ui.dp(20),ui.dp(12),ui.dp(20),ui.dp(4));
-  final String[] sel={e.cat()};final String[] selType={e.kind};
+  final String[] sel={e.category==null||e.category.isEmpty()?e.cat():e.category},project={e.project==null?"":e.project};final String[] selType={e.kind};
   // 备注
   LinearLayout nr=ui.layout(true);nr.setGravity(Gravity.CENTER_VERTICAL);
   nr.addView(ui.label("备注",14,SUB,true),ui.size(ui.dp(40),-2));
@@ -169,18 +170,21 @@ final class EntrySheets {
   LinearLayout cr=ui.layout(true);cr.setGravity(Gravity.CENTER_VERTICAL);
   cr.addView(ui.label("分类",14,SUB,true),ui.size(ui.dp(40),-2));
   final Icons.CatIcon catIc=new Icons.CatIcon(ui,sel[0],ui.catColor(sel[0]));
-  TextView catName=ui.label("  "+sel[0]+"  ▾",14,INK,true);
+  TextView catName=ui.label("  "+e.cat()+"  ▾",14,INK,true);
   LinearLayout catBtn=ui.layout(true);catBtn.setGravity(Gravity.CENTER_VERTICAL);catBtn.setPadding(ui.dp(10),0,ui.dp(10),0);catBtn.setBackground(ui.pressFillBg(WHITE,0x180d6b5d,12));ui.pressable(catBtn);
   catBtn.addView(catIc,ui.size(ui.dp(24),ui.dp(24)));catBtn.addView(catName);
   LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(0,ui.dp(42),1);clp.leftMargin=ui.dp(8);cr.addView(catBtn,clp);
   CheckBox claim=ui.reimbursementBox(e.reimbursable,e.kind);
-  catBtn.setOnClickListener(v->ui.pickCategory(sel[0],isIncomeKind(selType[0])||"退款".equals(selType[0]),(name,income)->{
-   sel[0]=name;selType[0]=typeFor(name,income,selType[0]);
+  LinearLayout subs=ui.layout(false),topic=ui.layout(true);
+  Runnable refreshSubs=()->ui.topics.subRow(subs,sel[0],false,n->sel[0]=n);
+  refreshSubs.run();ui.topics.chip(topic,project[0],false,n->project[0]=n);
+  catBtn.setOnClickListener(v->ui.pickCategory(Topics.parent(sel[0]),isIncomeKind(selType[0])||"退款".equals(selType[0]),(name,income)->{
+   if(!Topics.parent(sel[0]).equals(name))sel[0]=name;refreshSubs.run();selType[0]=typeFor(name,income,selType[0]);
    claim.setVisibility("支出".equals(selType[0])?View.VISIBLE:View.GONE);
    catIc.setCat(name,ui.catColor(name));catName.setText("  "+name+"  ▾");
    fillNoteSlot(noteSlot,note,sel[0],isIncomeKind(selType[0]),true,6);
   }));
-  body.addView(cr);body.addView(claim);ui.space(body,8);
+  body.addView(cr);body.addView(subs);topic.addView(claim);body.addView(topic);ui.space(body,8);
   Calendar day=ui.calendarFor(e.date);String[] clock={e.time};
   TextView dateBtn=ui.dateChip(day);
   for(TextView field:new TextView[]{dateBtn,ui.timeChip(clock)}){
@@ -195,7 +199,7 @@ final class EntrySheets {
    String a=amt.getText().toString().trim(),nt=note.getText().toString().trim();
    if(!a.matches("[0-9]{1,9}(\\.[0-9]{1,2})?")||Double.parseDouble(a)<=0){ui.say("请检查金额");return;}
    try{
-    JSONObject f=new JSONObject().put("note",nt).put("category",sel[0]).put("type",selType[0]).put("amount",a).put("date",ui.fmt("yyyy-MM-dd",day.getTime())).put("time",clock[0]);
+    JSONObject f=new JSONObject().put("note",nt).put("project",project[0]).put("category",sel[0]).put("type",selType[0]).put("amount",a).put("date",ui.fmt("yyyy-MM-dd",day.getTime())).put("time",clock[0]);
     f.put("reimbursable","支出".equals(selType[0])&&claim.isChecked());
     ui.hideSoft();d.dismiss();ui.m().saveEdit(e,f);
    }catch(Exception ex){ui.say("文字太长或格式有误");}
