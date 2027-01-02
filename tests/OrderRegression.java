@@ -943,11 +943,27 @@ public class OrderRegression {
   s.topics.detail("角色甲");assertNotNull(text(sheetView(),"已出 2 次 · 装备单次摊薄 "+s.money(34000)+"/次"));dialog().dismiss();
   d.prefs.edit().putString("activeProjectDay","1999-01-01").apply();assertEquals("",Topics.active(d));
  }
- @Test public void pickTopic(){
-  s.addStep=2;s.addCat="餐饮";s.draw();frames(200);
-  tap(text(s.col,"# 专题"));tap(text(sheetView(),"+ 新建"));
-  find(sheetView(),EditText.class,null).setText("新活动");tap(text(sheetView(),"单次活动"));tap(text(sheetView(),"保存"));
-  assertEquals("新活动",s.chosenProject());tap(text(s.col,"×"));assertEquals("",s.chosenProject());
+ @Test public void pickTopic()throws Exception{
+  s.addDate=s.calendarFor("2027-02-02");
+  s.addStep=2;s.addCat="Cosplay";s.draw();frames(200);
+  // 角色直接在子标签区添加并选中，且可与默认日期活动（20270202）同时选择
+  tap(text(s.col,"+ 角色"));
+  find(sheetView(),EditText.class,null).setText("昔涟");tap(text(sheetView(),"保存"));
+  assertEquals("昔涟",s.chosenProject());
+  tap(text(s.col,"# 活动"));tap(text(sheetView(),"20270202"));
+  assertEquals("20270202 · 昔涟",s.chosenProject());
+  tap(text(s.col,"×"));assertEquals("昔涟",s.chosenProject());
+  // 自定义活动留空默认使用当天日期格式
+  tap(text(s.col,"# 活动"));tap(text(sheetView(),"+ 自定义活动"));tap(text(sheetView(),"保存"));
+  assertEquals("20270202 · 昔涟",s.chosenProject());
+  // 修改账单选活动后「可报销」勾选框保持可见
+  s.saveQuick("支出","Cosplay/假发","88","测",s.addDate);
+  s.entrySheets.editEntry(s.load().list.get(0));frames(200);
+  View editSheet=sheetView();
+  assertNotNull(text(editSheet,"可报销"));
+  tap(text(editSheet,"×"));
+  assertNotNull(text(editSheet,"可报销"));
+  dialog().dismiss();
  }
  @Test public void transferReview()throws Exception{
   String[] wx=PagePayParser.parse("微信支付",java.util.Arrays.asList("转账成功","向小青转账","¥25.00","待对方收款"));

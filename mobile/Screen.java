@@ -52,8 +52,9 @@ abstract class Screen extends Activity{
  // 记一笔
  boolean addReimbursable;
  final Topics topics=new Topics(this);
- String addProject=null,subFilter="";
- String chosenProject(){return addProject==null?Topics.active(db):addProject;}
+ String addProject=null,addRole="",subFilter="";
+ String chosenEvent(){return addProject==null?Topics.active(db):addProject;}
+ String chosenProject(){return Topics.encode(chosenEvent(),addRole);}
  int addStep=0;String addCat="",addType="支出",addAmount="0",addNoteText="";Calendar addDate=Calendar.getInstance();EditText addNote;TextView addAmountView;
  static int INK=0xff122b27,SUB=0xff4b635e,MUTED=0xff566e69,GREEN=0xff0d6b5d,GREEN_DARK=0xff0a594d,MINT=0xffe4f4ee,MINT_DEEP=0xffd0ebe1,LIME=0xffd4fba8,BG=0xfff4f7f5,SUBTLE=0xffedf3f0,LINE=0xffe1ebe6,SPENT=0xffc85d2c,SPENT_TEXT=0xff9a4018,SPENT_BG=0xfffdf1ea;
  static int HERO_START=0xff0a463e,HERO_MID=0xff0d5b4f,HERO_END=0xff126c5d,HERO_SHADE=0x30012f29,HERO_SUB=0xffe0f3ec;
@@ -453,7 +454,7 @@ abstract class Screen extends Activity{
    returnOffset=currentList.getChildAt(0).getTop();
   }
   if(settingsScroll!=null)returnScroll=settingsScroll.getScrollY();
-  addProject=null;clearSelection();fromNav=true;addReimbursable=false;addStep=1;addType="支出";addAmount="0";addNoteText="";addCat="";
+  addProject=null;addRole="";clearSelection();fromNav=true;addReimbursable=false;addStep=1;addType="支出";addAmount="0";addNoteText="";addCat="";
   addDate=entryDate();
   drawPage(1);
  }
@@ -741,6 +742,7 @@ abstract class Screen extends Activity{
   moneyRow.addView(addAmountView,new LinearLayout.LayoutParams(0,dp(small?52:66),1));
   panel.addView(moneyRow);space(panel,small?0:9);entryLine(panel);
   LinearLayout subRow=layout(false);topics.subRow(subRow,addCat,false,n->addCat=n);panel.addView(subRow);
+  LinearLayout roleRow=layout(false);topics.roleRow(roleRow,addCat,addRole,r->addRole=r);panel.addView(roleRow);
   LinearLayout note=layout(true);note.addView(new Icons.Glyph(this,"pencil",GREEN),size(dp(19),dp(19)));space(note,9);
   addNote=new EditText(this);addNote.setHint("添加备注");addNote.setContentDescription("备注");addNote.setText(addNoteText);
   addNote.setSingleLine(true);addNote.setTextSize(16);addNote.setTextColor(INK);addNote.setHintTextColor(MUTED);
@@ -760,8 +762,8 @@ abstract class Screen extends Activity{
   LinearLayout meta=layout(true);
   String[] time={fmt("HH:mm:ss",addDate.getTime())};
   entryMeta(meta,dateChip(addDate),"日历",true);space(meta,6);entryMeta(meta,timeChip(time,addDate),"clock",false);
-  LinearLayout project=layout(true);topics.chip(project,chosenProject(),false,n->addProject=n);
-  if(getResources().getConfiguration().screenWidthDp<370&&!chosenProject().isEmpty()){
+  LinearLayout project=layout(true);topics.chip(project,chosenEvent(),addDate,false,n->addProject=n);
+  if(getResources().getConfiguration().screenWidthDp<370&&!chosenEvent().isEmpty()){
    panel.addView(meta);panel.addView(project);
   }else{space(meta,5);meta.addView(project);panel.addView(meta);}
   col.addView(panel);space(col,small?8:20);
