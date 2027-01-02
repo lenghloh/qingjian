@@ -317,6 +317,29 @@ public class OrderRegression {
   event.offsetLocation(-loc[0],-loc[1]);
   assertTrue(button.dispatchTouchEvent(event));event.recycle();
  }
+ @Test public void windowTouchRevealsRealEntry(){
+  motion(1);s.home(0);frames(300);
+  View button=(View)text(s.page,"记一笔").getParent();
+  int[] loc=new int[2];button.getLocationInWindow(loc);
+  float x=loc[0]+button.getWidth()*.5f,y=loc[1]+button.getHeight()*.5f;
+  long t=android.os.SystemClock.uptimeMillis();
+  MotionEvent down=MotionEvent.obtain(t,t,MotionEvent.ACTION_DOWN,x,y,0);
+  assertTrue(s.dispatchTouchEvent(down));down.recycle();frames(300);
+  Screen.EntryPage next=s.staged;
+  assertNotNull(next);assertTrue(next.getWidth()>0);
+  View cancel=text(next,"取消");cancel.getLocationInWindow(loc);
+  float radius=Screen.EntryPage.SMALL*Screen.EntryPage.radius(x,y,next.getWidth(),next.getHeight());
+  assertTrue(Math.hypot(loc[0]+cancel.getWidth()*.5f-x,loc[1]+cancel.getHeight()*.5f-y)<radius);
+  int[] draws={0};
+  cancel.setForeground(new android.graphics.drawable.ColorDrawable(){
+   @Override public void draw(android.graphics.Canvas canvas){draws[0]++;}
+  });
+  next.draw(new android.graphics.Canvas());assertTrue(draws[0]>0);
+  MotionEvent up=MotionEvent.obtain(t,t+300,MotionEvent.ACTION_UP,x,y,0);
+  assertTrue(s.dispatchTouchEvent(up));up.recycle();frames(700);
+  assertSame(next,s.page);assertNull(s.staged);assertEquals(1,s.addStep);
+  assertEquals(1,((ViewGroup)s.page.getParent()).getChildCount());
+ }
  @Test public void entryDownHoldReleaseAndCancel(){
   motion(1);s.home(0);frames(300);
   ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(10));
@@ -324,9 +347,14 @@ public class OrderRegression {
    Screen.EntryPage base=s.page;
    View button=(View)text(base,"记一笔").getParent();
    entryTouch(button,MotionEvent.ACTION_DOWN,.3f);frames(800);
-   assertSame(base,s.page);assertEquals(0,s.addStep);assertEquals(.1f,base.held,.001f);
-   float x=base.xRatio,y=base.yRatio;
+   assertSame(base,s.page);assertEquals(0,s.addStep);Screen.EntryPage next=s.staged;
+   assertNotNull(next);assertSame(base.getParent(),next.getParent());
+   assertEquals(.1f,next.progress,.001f);assertTrue(next.staging);
+   assertNotNull(text(next,"选择截图"));assertNotNull(text(next,"取消"));
+   assertNotNull(text(next,"粘贴文字"));assertNotNull(text(next,"管理"));
+   float x=next.xRatio,y=next.yRatio;
    entryTouch(button,MotionEvent.ACTION_UP,.55f);
+   assertSame(next,s.page);assertFalse(next.staging);assertNull(s.staged);
    assertEquals(1,s.addStep);assertEquals(.1f,s.page.progress,.001f);
    assertEquals(x,s.page.xRatio,.001f);assertEquals(y,s.page.yRatio,.001f);
    assertEquals(540,s.reveal.getDuration());frames(650);
@@ -334,12 +362,12 @@ public class OrderRegression {
    button=(View)text(s.page,"记一笔").getParent();
    entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(100);
    entryTouch(button,MotionEvent.ACTION_MOVE,1.2f);entryTouch(button,MotionEvent.ACTION_UP,.5f);frames(200);
-   assertEquals(0,s.addStep);assertNull(s.heldButton);assertEquals(0f,s.page.held,0);
+   assertEquals(0,s.addStep);assertNull(s.heldButton);assertNull(s.staged);assertEquals(1,((ViewGroup)s.page.getParent()).getChildCount());
    s.home(3);frames(300);tap(text(s.page,"设置"));frames(300);
    button=text(s.page,"记一笔");
    entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(40);entryTouch(button,MotionEvent.ACTION_CANCEL,.5f);
-   frames(200);assertNull(s.pressAnimator);assertEquals(0f,s.page.held,0);
-   entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(40);float partial=s.page.held;
+   frames(200);assertNull(s.pressAnimator);assertNull(s.staged);assertEquals(1,((ViewGroup)s.page.getParent()).getChildCount());
+   entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(40);float partial=s.staged.progress;assertNotNull(text(s.staged,"仅预览"));
    assertTrue(partial>0&&partial<.1f);
    entryTouch(button,MotionEvent.ACTION_UP,.5f);assertEquals(partial,s.page.progress,.001f);
    frames(650);assertNotNull(text(s.page,"仅预览"));
