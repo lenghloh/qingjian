@@ -217,11 +217,7 @@ final class AppTheme {
    LinearLayout info=a.layout(true);
    info.addView(new IconPreview(a,sp.iconBg,sp.iconBars),a.size(a.dp(34),a.dp(34)));
    a.space(info,10);
-   LinearLayout txts=a.layout(false);
-   txts.addView(a.label(sp.name,16,Screen.INK,true));
-   a.space(txts,2);
-   txts.addView(a.label(sp.desc,12,Screen.MUTED,false));
-   a.fill(info,txts);
+   a.fill(info,a.label(sp.name,16,Screen.INK,true));
 
    LinearLayout dots=a.layout(true);
    for(int j=0;j<sp.swatches.length;j++){
