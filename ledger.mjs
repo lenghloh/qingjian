@@ -30,6 +30,10 @@ try{
  for(const obj of Array.isArray(input)?input:[input]){
   const rows=all(), old=cmd!=="add"&&rows.find(x=>x.id===obj.id)
   check(['add','edit','remove'].includes(cmd),'未知操作')
+  // A retry after a lost acknowledgement must not create a second history entry.
+  if(cmd==='remove'&&!old&&Number.isSafeInteger(obj.id)&&db.prepare('SELECT 1 FROM items WHERE id=? AND removed=1').get(obj.id)){
+   results.push({status:cmd,id:obj.id});continue
+  }
   if(cmd!=='add') check(old,'未找到记录')
   let id=obj.id
   if(cmd==='remove') db.prepare('UPDATE items SET removed=1 WHERE id=?').run(id)

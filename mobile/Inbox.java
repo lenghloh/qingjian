@@ -27,10 +27,13 @@ class Inbox extends ReceiptFiles {
    JSONObject page=new JSONObject(link.post("/changes",new JSONObject().put("after",db.seq()).toString()));
    if(!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
    boolean last=!page.getBoolean("more");
-   db.applyPage(page,last);
+   synchronized(db){
+    if(!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
+    db.applyPage(page,last);
+    if(last)db.prefs.edit().remove("summary").putLong("pull",System.currentTimeMillis()).apply();
+   }
    if(last)break;
   }
-  long now=System.currentTimeMillis();
-  db.prefs.edit().remove("summary").putLong("pull",now).apply();
+
  }
 }

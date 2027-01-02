@@ -113,7 +113,7 @@ final class EntryTimeSheet {
  }
  EditText field(String title,int max){
   EditText t=new EditText(a);
-  t.setHighlightColor(0x330d6b5d);t.setContentDescription(title);t.setHint("00");t.setTextSize(36);t.setTextColor(INK);
+  t.setHighlightColor(AppTheme.adaptRipple(0x330d6b5d));t.setHintTextColor(Screen.MUTED);t.setContentDescription(title);t.setHint("00");t.setTextSize(36);t.setTextColor(INK);
   t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
   t.setFontFeatureSettings("tnum");t.setGravity(Gravity.CENTER);t.setMinHeight(a.dp(76));
   t.setInputType(InputType.TYPE_CLASS_NUMBER);t.setSingleLine(true);t.setSelectAllOnFocus(true);

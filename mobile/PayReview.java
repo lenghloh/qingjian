@@ -97,6 +97,7 @@ public final class PayReview extends BroadcastReceiver {
     .put("note","").put("project","").put("amount",f[0]).put("cents",cents);
   sql.execSQL("INSERT OR REPLACE INTO pay_review VALUES(?,?,?,?,?)",new Object[]{key,posted,ch,cents,data.toString()});
   manager(db).cancel(ch,501);
+  db.prefs.edit().putLong("reviewChanged",SystemClock.elapsedRealtimeNanos()).apply();
   try{notifyDraft(db,key,data);}catch(SecurityException ignored){}
  }
  static boolean walletChannel(String ch){return "微信支付".equals(ch)||"支付宝".equals(ch);}
@@ -133,6 +134,7 @@ public final class PayReview extends BroadcastReceiver {
    sql.execSQL("UPDATE pay_review SET data=NULL WHERE id=?",new Object[]{id});
    sql.setTransactionSuccessful();
   }finally{sql.endTransaction();}
+  db.prefs.edit().putLong("reviewChanged",SystemClock.elapsedRealtimeNanos()).apply();
   manager(db).cancel(id,502);
   if(!skip)db.schedule();
   return true;
@@ -147,7 +149,9 @@ public final class PayReview extends BroadcastReceiver {
   JSONObject d=get(a.db,id);
   if(d==null){a.say("这笔已处理");return;}
   Journal.Item x=new Journal.Item();
+  x.memo=d.optString("note");x.kind=d.optString("type","支出");
   x.reimbursable=Store.reimbursable(d);x.cat=d.optString("category");x.amount=d.optString("amount");x.title=d.optString("merchant");x.time=d.optString("time");x.date=d.optString("date");
+  if(x.amount.isEmpty()&&d.optLong("cents")>0)x.amount=String.format(Locale.US,"%.2f",d.optLong("cents")/100.0);
   a.editDraft(x,()->{
    try{
     d.put("amount",x.amount).put("cents",x.cents()).put("merchant",x.title).put("category",x.cat)
@@ -187,8 +191,15 @@ public final class PayReview extends BroadcastReceiver {
     a.space(card,5);
     card.addView(a.num(a.label(item.optString("date")+" "+item.optString("time")+" · "+item.optString("channel"),12,SUB,false)));
     LinearLayout actions=a.layout(true);a.space(card,12);card.addView(actions);
-    a.fill(actions,a.chip("忽略",v->resolve(id,true)));a.space(actions,6);
-    a.fill(actions,a.chip("修改",v->{panel.dialog.dismiss();edit(a,id);}));a.space(actions,6);
+    TextView ignore=a.amountLabel("忽略",14,SUB),modify=a.amountLabel("修改",14,GREEN);
+    ignore.setBackground(a.pressFillBg(SUBTLE,0x180d6b5d,14));
+    modify.setBackground(a.ripple(a.strokeBox(WHITE,LINE,1,14),0x180d6b5d,14));
+    ignore.setOnClickListener(v->resolve(id,true));
+    modify.setOnClickListener(v->{panel.dialog.dismiss();edit(a,id);});
+    for(TextView button:new TextView[]{ignore,modify}){
+     button.setGravity(Gravity.CENTER);a.pressable(button);
+     actions.addView(button,new LinearLayout.LayoutParams(0,a.dp(42),1));a.space(actions,6);
+    }
     boolean valid=item.optLong("cents")>0;
     TextView save=a.amountLabel("确认记账",14,valid?WHITE:MUTED);
     save.setGravity(Gravity.CENTER);save.setBackground(a.pressFillBg(valid?GREEN:SUBTLE,0x30ffffff,14));
@@ -199,10 +210,44 @@ public final class PayReview extends BroadcastReceiver {
   });
   panel.dialog.show();
  }
+ static void disarm(Store db){
+  db.prefs.edit().remove("scanAt.微信支付").remove("scanAt.支付宝").apply();
+  for(String ch:new String[]{"微信支付","支付宝"})manager(db).cancel(ch,501);
+ }
  static void settings(Main a,LinearLayout card){
   boolean on=a.db.prefs.getBoolean(REVIEW,false);
-  a.addCardDivider(card);
-  a.settingsRow(card,"扫码付款确认 · "+(!on?"未开启":!enabled(a.db)?"已暂停":PayAssist.connected?"已开启":"待授权"),v->{
+  LinearLayout modes=a.layout(true);modes.setPadding(a.dp(4),a.dp(4),a.dp(4),a.dp(4));
+  modes.setBackground(a.box(SUBTLE,16));
+  for(int i=0;i<2;i++){
+   boolean review=i==1,chosen=review==on;
+   TextView t=a.label(review?"扫码先确认":"直接入账",14,chosen?WHITE:SUB,true);
+   t.setGravity(Gravity.CENTER);t.setSelected(chosen);
+   t.setBackground(a.pressFillBg(chosen?GREEN:0,chosen?0x30ffffff:0x180d6b5d,13));
+   t.setOnClickListener(v->{
+    if(review)explain(a,on);
+    else if(on){a.db.prefs.edit().remove(REVIEW).apply();disarm(a.db);a.draw();}
+   });
+   a.pressable(t);modes.addView(t,new LinearLayout.LayoutParams(0,a.dp(42),1));
+  }
+  LinearLayout.LayoutParams lp=a.size(-1,-2);lp.setMargins(a.pad,0,a.pad,0);card.addView(modes,lp);
+  String hint=on?"微信、支付宝付款先确认再入账。"+(PayAssist.connected?"":"点「扫码先确认」授权扫码识别。"):"识别微信、支付宝和三星钱包的支付通知，自动记账。";
+  TextView desc=a.label(hint,12,MUTED,false);desc.setPadding(a.pad,a.dp(9),a.pad,a.dp(14));desc.setLineSpacing(a.dp(3),1);
+  card.addView(desc);
+  a.fullDivider(card);
+  long n=DatabaseUtils.longForQuery(table(a.db),"SELECT count(*) FROM pay_review WHERE data IS NOT NULL",null);
+  if((on||n>0)&&!manager(a.db).areNotificationsEnabled()){
+   a.settingsRow(card,"允许发送确认通知",v->{
+    if(Build.VERSION.SDK_INT>=33&&!a.db.prefs.getBoolean("reviewAsked",false)){
+     a.db.prefs.edit().putBoolean("reviewAsked",true).apply();
+     a.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},91);
+    }else try{a.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,a.getPackageName()));}
+    catch(ActivityNotFoundException e){a.say("请在系统设置中允许青简发送通知");}
+   });
+   a.fullDivider(card);
+  }
+  a.settingsRowBadge(card,"待确认付款",n+" 笔",n>0,v->list(a));
+ }
+ static void explain(Main a,boolean on){
    LinearLayout tips=a.layout(false);tips.setPadding(a.dp(14),0,a.dp(14),0);
    String[][] blocks={
     {"授权方式","允许支付通知识别和青简发送通知，再在无障碍设置中启用「青简 · 扫码付款」。"},
@@ -216,24 +261,10 @@ public final class PayReview extends BroadcastReceiver {
     info.addView(a.label(block[1],14,SUB,false));tips.addView(info);a.space(tips,8);
    }
    Sheet b=new Sheet(a,"扫码付款确认",null,tips);
-   if(on)b.action("恢复自动记账",false,()->{
-    a.db.prefs.edit().remove(REVIEW).remove("scanAt.微信支付").remove("scanAt.支付宝").apply();
-    for(String ch:new String[]{"微信支付","支付宝"})manager(a.db).cancel(ch,501);
-    a.say("已恢复原支付通知模式");a.draw();
-   });
+   b.action("取消",false,null);
    b.action(on?"无障碍设置":"开启并去授权",true,()->{
-    a.db.prefs.edit().putBoolean(REVIEW,true).apply();
+    a.db.prefs.edit().putBoolean(REVIEW,true).apply();a.draw();
     try{a.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));}catch(Exception e){a.say("请在系统设置中打开无障碍服务");}
    });b.dialog.show();
-  });
-  if(on&&!manager(a.db).areNotificationsEnabled()){
-   a.settingsRow(card,"允许青简发送确认通知",v->{
-    if(Build.VERSION.SDK_INT>=33&&!a.shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")&&!a.db.prefs.getBoolean("reviewAsked",false)){
-     a.db.prefs.edit().putBoolean("reviewAsked",true).apply();a.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},91);
-    }else a.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,a.getPackageName()));
-   });
-  }
-  long n=DatabaseUtils.longForQuery(table(a.db),"SELECT count(*) FROM pay_review WHERE data IS NOT NULL",null);
-  if(on||n>0)a.settingsRow(card,"待确认付款 · "+n+" 笔",v->list(a));
  }
 }

@@ -171,8 +171,8 @@ public final class WidgetConfigActivity extends Activity {
    inner.addView(hLine);
    inner.addView(new View(this),new LinearLayout.LayoutParams(-1,dp(8)));
    LinearLayout pBar=row();
-   TextView seg1=label("餐饮 68%",10,0xff0e2b26,true);seg1.setGravity(Gravity.CENTER);seg1.setBackground(box(0xff88f5d4,8));
-   TextView seg2=label("交通 32%",10,0xff0e2b26,true);seg2.setGravity(Gravity.CENTER);seg2.setBackground(box(0xffa1b3e3,8));
+   TextView seg1=label("餐饮 68%",10,0xff0e2b26,true);seg1.setGravity(Gravity.CENTER);seg1.setBackground(box(TodayWidget.barFillColor(TodayWidget.catColor(this,"餐饮")),8));
+   TextView seg2=label("交通 32%",10,0xff0e2b26,true);seg2.setGravity(Gravity.CENTER);seg2.setBackground(box(TodayWidget.barFillColor(TodayWidget.catColor(this,"交通")),8));
    pBar.addView(seg1,new LinearLayout.LayoutParams(0,dp(20),68f));
    pBar.addView(new View(this),new LinearLayout.LayoutParams(dp(3),1));
    pBar.addView(seg2,new LinearLayout.LayoutParams(0,dp(20),32f));

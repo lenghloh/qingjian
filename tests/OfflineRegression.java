@@ -36,8 +36,8 @@ public class OfflineRegression {
  TextView text(View v,String title){return find(v,TextView.class,title);}
 
  @Test public void localSettings(){
-  s.home(3);assertNull(text(root(),"分类管理"));assertNull(text(root(),"将账单同步到电脑"));
-  assertNotNull(text(root(),"支付通知"));assertNotNull(text(root(),"导出账单到手机"));
+  s.home(3);assertNull(text(root(),"分类管理"));assertNull(text(root(),"电脑同步"));
+  assertNotNull(text(root(),"支付通知识别"));assertNotNull(text(root(),"导出账单到手机"));
   tap((View)text(root(),"版本更新").getParent());
   assertNotNull(text(root(),"青简记账"));
   tap(text(root(),"选择安装包"));

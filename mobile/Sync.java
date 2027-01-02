@@ -66,6 +66,10 @@ public class Sync extends JobService{
  }
  static final class EditRejected extends Exception{}
  static final class InvalidInvite extends Exception{}
+ static void deferEdit(Store db,Object[] row){
+  db.getWritableDatabase().execSQL("UPDATE edits SET stamp=? WHERE pc=? AND op=? AND fields=? AND stamp=?",
+    new Object[]{System.currentTimeMillis(),row[0],row[1],row[2],row[3]});
+ }
  static boolean push(Store db,Link link)throws Exception{
   JSONObject p=link.pair;
   if(p.has("invite")){
@@ -81,7 +85,10 @@ public class Sync extends JobService{
   JSONArray batch=new JSONArray();java.util.ArrayList<String> ids=new java.util.ArrayList<>(),sent=new java.util.ArrayList<>();
   try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,data FROM entries WHERE "+Store.LOCAL_ROWS+" ORDER BY stamp LIMIT 30",null)){
    while(c.moveToNext()){
-    JSONObject o=new JSONObject(c.getString(1));sent.add(o.toString());o.put("confirmDistinct",true);
+    JSONObject o=new JSONObject(c.getString(1));sent.add(o.toString());
+    if(o.optString("amount").isEmpty()&&o.optLong("cents")>0)
+     o.put("amount",String.format(java.util.Locale.US,"%.2f",o.getLong("cents")/100.0));
+    o.put("confirmDistinct",true);
     batch.put(o);ids.add(c.getString(0));
    }
   }
@@ -107,8 +114,8 @@ public class Sync extends JobService{
    JSONObject body=new JSONObject((String)row[2]).put("id",row[0]).put("op",row[1]);
    JSONObject r;
    try{r=new JSONObject(link.post("/edit",body.toString()));}
-   catch(Rejected e){if(e.status!=400)throw e;rejected=true;continue;}
-   if(!r.optBoolean("ok")){rejected=true;continue;}
+   catch(Rejected e){if(e.status!=400)throw e;deferEdit(db,row);rejected=true;continue;}
+   if(!r.optBoolean("ok")){deferEdit(db,row);rejected=true;continue;}
    if(!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
    db.getWritableDatabase().execSQL("DELETE FROM edits WHERE pc=? AND op=? AND fields=? AND stamp=?",row);
   }
@@ -142,22 +149,26 @@ public class Sync extends JobService{
       link.external=false;ok=push(db,link);
      }
     }else ok=push(db,link);
-    if(ok&&db.syncEnabled()){
-     db.prefs.edit().putString("msg",db.pending()?"部分修改等待下次同步":(remote?"Tailscale 私网":"局域网")+" · 已同步").apply();
+    if(ok&&pair.toString().equals(db.prefs.getString("pair",""))){
+     db.prefs.edit().remove("syncFailed").putString("msg",db.pending()?"部分修改等待下次同步":(remote?"Tailscale 私网":"局域网")+" · 已同步").apply();
      if(remote)db.prefs.edit().putBoolean("tailscaleReady",true).apply();
      return db.pending();
     }
    }catch(Rejected e){
-    db.prefs.edit().putString("msg",e.message()).apply();return false;
+    if(!pair.toString().equals(db.prefs.getString("pair","")))return false;
+    db.prefs.edit().putBoolean("syncFailed",true).putString("msg",e.message()).apply();return false;
    }catch(InvalidInvite e){
-    db.prefs.edit().putString("msg","邀请已过期或已被替换，请重新扫码。").apply();return false;
+    if(!pair.toString().equals(db.prefs.getString("pair","")))return false;
+    db.prefs.edit().putBoolean("syncFailed",true).putString("msg","邀请已过期或已被替换，请重新扫码。").apply();return false;
    }catch(EditRejected e){
-    db.prefs.edit().putString("msg","部分账单未被电脑接受，请核对待同步的修改。").apply();return false;
+    if(!pair.toString().equals(db.prefs.getString("pair","")))return false;
+    db.prefs.edit().putBoolean("syncFailed",true).putString("msg","部分账单未被电脑接受，请核对待同步的修改。").apply();return false;
    }catch(org.json.JSONException|android.database.SQLException e){
-    db.prefs.edit().putString("msg","处理账单数据失败，请检查手机存储空间和待同步账单。").apply();return false;
+    if(!pair.toString().equals(db.prefs.getString("pair","")))return false;
+    db.prefs.edit().putBoolean("syncFailed",true).putString("msg","处理账单数据失败，请检查手机存储空间和待同步账单。").apply();return false;
    }catch(Exception|LinkageError ignored){}
   }
-  if(db.syncEnabled())db.prefs.edit().putString("msg","无法连接电脑。请确认手机和电脑在同一 Wi-Fi（或已登录电脑所在的 Tailscale），电脑同步服务正在运行。本地记录不受影响。").apply();
+  if(pair.toString().equals(db.prefs.getString("pair","")))db.prefs.edit().putBoolean("syncFailed",true).putString("msg","无法连接电脑。请确认手机和电脑在同一 Wi-Fi（或已登录电脑所在的 Tailscale），电脑同步服务正在运行。本地记录不受影响。").apply();
   return db.pending();
  }
 }

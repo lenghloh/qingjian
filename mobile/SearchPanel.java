@@ -84,10 +84,24 @@ final class SearchPanel {
   LinearLayout box=s.layout(false),line=s.layout(true);
   box.setBackground(s.cardBg(18));box.setPadding(s.dp(12),s.dp(6),s.dp(8),s.dp(14));
   TextView term=s.label(s.query,16,INK,true);s.fit(term);s.fill(line,term);
+  term.setMinHeight(s.dp(44));term.setGravity(Gravity.CENTER_VERTICAL);
+  term.setBackground(s.pressFillBg(0,0x180d6b5d,12));
+  term.setContentDescription("修改关键词，"+s.query);term.setOnClickListener(v->open(s));s.pressable(term);
   line.addView(s.chip("清除 ×",v->s.home(0)));s.spendingOptions(line,a);box.addView(line);
   box.addView(s.num(s.label((s.allTime?"全部时间":"仅当月")+" · 命中 "+a.hits+" 笔",13,MUTED,false)));
   s.space(box,5);
-  box.addView(s.amountLabel("支出 "+s.money(a.gross)+" / 收入 "+s.money(a.earn),15,GREEN),s.size(-1,s.dp(24)));
+  LinearLayout totals=s.layout(true);
+  for(int i=0;i<2;i++){
+   boolean income=i==1;
+   if(income)s.space(totals,8);
+   int color=income?GREEN:SPENT_TEXT;
+   LinearLayout tile=s.layout(false);tile.setPadding(s.dp(12),s.dp(10),s.dp(12),s.dp(8));
+   tile.setBackground(s.box(income?MINT:SPENT_BG,14));
+   tile.addView(s.label(income?"收入":"支出",12,color,true));
+   tile.addView(s.amountLabel(s.money(income?a.earn:a.gross),20,color),s.size(-1,s.dp(31)));
+   s.fill(totals,tile);
+  }
+  box.addView(totals);
   s.col.addView(box);s.space(s.col,12);
   if(a.hits==0)s.txt("没有匹配的记录，换个关键词试试",14);
  }

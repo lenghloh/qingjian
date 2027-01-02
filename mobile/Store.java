@@ -49,7 +49,7 @@ class Store extends LocalStore{
    if(f.has("time"))r.put("time",f.optString("time"));
    if(f.has("amount"))r.put("cents",cents(f.optString("amount")));
    d.execSQL("UPDATE mirror SET day=?,clock=?,merchant=?,category=?,kind=?,cents=?,channel=?,project=?,memo=?,reimbursable=? WHERE id=?",new Object[]{r.getString("date"),r.optString("time"),r.getString("merchant"),r.getString("category"),r.optString("type","支出"),r.getLong("cents"),r.optString("channel"),r.optString("project"),r.optString("note"),reimbursable(r)?1:0,pc});
-  }catch(Exception ignored){}
+  }catch(JSONException ex){throw new IllegalStateException("账单内容格式错误",ex);}
  }
  void applyOverride(long pc){
   try(Cursor c=getReadableDatabase().rawQuery("SELECT op,fields FROM edits WHERE pc=?",new String[]{""+pc})){
@@ -105,14 +105,27 @@ class Store extends LocalStore{
  // ---- 对电脑已有记录的修改/删除（离线排队） ----
  void editMirror(long pc,JSONObject fields,boolean remove){
   SQLiteDatabase db=getWritableDatabase();
-  JSONObject merged=new JSONObject();
-  try(Cursor c=getReadableDatabase().rawQuery("SELECT op,fields FROM edits WHERE pc=?",new String[]{""+pc})){
-   if(c.moveToFirst()&&!"remove".equals(c.getString(0)))merged=new JSONObject(c.getString(1));
-  }catch(Exception ignored){}
-  if(!remove&&fields!=null)try{for(Iterator<String> it=fields.keys();it.hasNext();){String k=it.next();merged.put(k,fields.get(k));}}catch(Exception ignored){}
-  if(merged.has("type")&&!"支出".equals(merged.optString("type")))merged.remove("reimbursable");
-  db.execSQL("INSERT OR REPLACE INTO edits VALUES(?,?,?,?)",new Object[]{pc,remove?"remove":"edit",merged.toString(),System.currentTimeMillis()});
-  if(remove)db.execSQL("DELETE FROM mirror WHERE id=?",new Object[]{pc});else applyFields(db,pc,merged);
+  db.beginTransactionNonExclusive();
+  try{
+   JSONObject merged=new JSONObject();
+   try(Cursor c=db.rawQuery("SELECT op,fields FROM edits WHERE pc=?",new String[]{""+pc})){
+    if(c.moveToFirst()){
+     if("remove".equals(c.getString(0))){
+      if(!remove)throw new IllegalStateException("账单已删除");
+      db.setTransactionSuccessful();return;
+     }
+     if(!remove)merged=new JSONObject(c.getString(1));
+    }
+   }
+   if(!remove&&fields!=null)for(Iterator<String> it=fields.keys();it.hasNext();){
+    String k=it.next();merged.put(k,fields.get(k));
+   }
+   if(merged.has("type")&&!"支出".equals(merged.optString("type")))merged.remove("reimbursable");
+   db.execSQL("INSERT OR REPLACE INTO edits VALUES(?,?,?,?)",new Object[]{pc,remove?"remove":"edit",merged.toString(),System.currentTimeMillis()});
+   if(remove)db.execSQL("DELETE FROM mirror WHERE id=?",new Object[]{pc});else applyFields(db,pc,merged);
+   db.setTransactionSuccessful();
+  }catch(JSONException ex){throw new IllegalStateException("修改内容格式错误",ex);}
+  finally{db.endTransaction();}
   schedule();
  }
  void deleteLocal(String id){super.deleteLocal(id);TodayWidget.changed(ctx);}

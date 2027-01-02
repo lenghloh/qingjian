@@ -491,7 +491,7 @@ public final class TodayWidget extends AppWidgetProvider {
 
    float ht=clamp((h-44f)/48f,0f,1f);
    float titleDp=lerp(9.5f,11.5f,ht);
-   v.setTextViewText(R.id.today_title,w<165?"今日支出":"今日净支出");
+   v.setTextViewText(R.id.today_title,w<165?"净支出":"今日净支出");
    v.setTextViewTextSize(R.id.today_title,TypedValue.COMPLEX_UNIT_DIP,titleDp);
 
    boolean showDate=w>=190;
@@ -547,7 +547,7 @@ public final class TodayWidget extends AppWidgetProvider {
    v.setViewPadding(R.id.today_inner,dpPx(c,padH),dpPx(c,padV),dpPx(c,padH),dpPx(c,padV));
 
    float innerW=w-padH*2f;
-   String titleStr=w>=165?"今日净支出":"今日支出";
+   String titleStr=w>=165?"今日净支出":"净支出";
    float titleDp=lerp(10f,11.5f,wt);
    v.setTextViewText(R.id.today_title,titleStr);
    v.setTextViewTextSize(R.id.today_title,TypedValue.COMPLEX_UNIT_DIP,titleDp);
@@ -600,7 +600,7 @@ public final class TodayWidget extends AppWidgetProvider {
    v.setViewPadding(R.id.today_inner,dpPx(c,padH),dpPx(c,padV),dpPx(c,padH),dpPx(c,padV));
 
    float innerW=w-padH*2f;
-   String titleStr=w<245?"今日支出":"今日净支出";
+   String titleStr=w<245?"净支出":"今日净支出";
    float titleDp=lerp(10.8f,12.8f,t);
    v.setTextViewText(R.id.today_title,titleStr);
    v.setTextViewTextSize(R.id.today_title,TypedValue.COMPLEX_UNIT_DIP,titleDp);
@@ -799,6 +799,10 @@ public final class TodayWidget extends AppWidgetProvider {
 
  @Override public void onReceive(Context c,Intent i){
   super.onReceive(c,i);
+  if(Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())){
+   AppTheme.syncLauncherIcon(c);
+   QuickWidget.changed(c);
+  }
   int targetId=AppWidgetManager.INVALID_APPWIDGET_ID;
   Bundle targetOpts=null;
   if(i!=null&&AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED.equals(i.getAction())){

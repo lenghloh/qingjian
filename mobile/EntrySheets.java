@@ -22,7 +22,7 @@ final class EntrySheets {
   // 备注
   LinearLayout nr=ui.layout(true);nr.setGravity(Gravity.CENTER_VERTICAL);
   nr.addView(ui.label("备注",14,SUB,true),ui.size(ui.dp(40),-2));
-  EditText noteInput=new EditText(ui);noteInput.setHint("留空则不修改备注");noteInput.setSingleLine(true);noteInput.setTextSize(15);noteInput.setTextColor(INK);noteInput.setHintTextColor(0xff93a3a1);noteInput.setBackground(ui.box(WHITE,12));noteInput.setPadding(ui.dp(10),ui.dp(11),ui.dp(10),ui.dp(11));
+  EditText noteInput=new EditText(ui);noteInput.setHint("留空则不修改备注");noteInput.setSingleLine(true);noteInput.setTextSize(15);noteInput.setTextColor(INK);noteInput.setHintTextColor(Screen.MUTED);noteInput.setBackground(ui.box(WHITE,12));noteInput.setPadding(ui.dp(10),ui.dp(11),ui.dp(10),ui.dp(11));
   LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(0,-2,1);nlp.leftMargin=ui.dp(8);nr.addView(noteInput,nlp);
   body.addView(nr);ui.space(body,8);
   // 分类
@@ -93,7 +93,7 @@ final class EntrySheets {
     Sheet.confirm(ui,"不再推荐这条备注？",txt+" · 仅影响当前分类的推荐","不再推荐",()->{
      Set<String> hidden=new HashSet<>(ui.db.prefs.getStringSet("hiddenNotes",Collections.emptySet()));
      hidden.add(ui.noteKey(cat,incomeSide,txt));ui.db.prefs.edit().putStringSet("hiddenNotes",hidden).apply();
-     int index=pills.indexOf(pill);
+     int index=pills.indexOf(pill);if(index<0||pill.getParent()!=row)return;
      if(index>0)row.removeViewAt(row.indexOfChild(pill)-1);
      else if(pills.size()>1)row.removeViewAt(1);
      row.removeView(pill);pills.remove(index);notes.remove(index);
@@ -110,9 +110,8 @@ final class EntrySheets {
    public void onTextChanged(CharSequence s,int a,int b,int c){syncActive.run();}
    public void afterTextChanged(Editable s){}
   };
-  target.addTextChangedListener(watcher);
   hs.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
-   public void onViewAttachedToWindow(View v){}
+   public void onViewAttachedToWindow(View v){target.addTextChangedListener(watcher);syncActive.run();}
    public void onViewDetachedFromWindow(View v){target.removeTextChangedListener(watcher);}
   });
   syncActive.run();
@@ -131,7 +130,7 @@ final class EntrySheets {
   EditText input=new EditText(ui);
   String init=e.note==null?"":e.note.trim();
   if(init.isEmpty()&&e.merchant!=null){String mg=e.merchant.trim();if(!mg.isEmpty()&&!mg.equals(e.cat()))init=mg;}
-  input.setText(init);input.setHint("备注");input.setSingleLine(true);input.setTextSize(16);input.setTextColor(INK);input.setHintTextColor(0xff93a3a1);input.setBackground(ui.box(WHITE,12));input.setPadding(ui.pad,ui.dp(12),ui.pad,ui.dp(12));
+  input.setText(init);input.setHint("备注");input.setSingleLine(true);input.setTextSize(16);input.setTextColor(INK);input.setHintTextColor(Screen.MUTED);input.setBackground(ui.box(WHITE,12));input.setPadding(ui.pad,ui.dp(12),ui.pad,ui.dp(12));
   LinearLayout wrap=ui.layout(false);wrap.setPadding(ui.dp(20),ui.dp(8),ui.dp(20),ui.dp(2));wrap.addView(input,ui.size(-1,-2));
   View quickNotes=noteSuggestions(input,e.cat(),isIncomeKind(e.kind),true);
   if(quickNotes!=null){ui.space(wrap,8);wrap.addView(quickNotes,ui.size(-1,-2));}
@@ -153,7 +152,7 @@ final class EntrySheets {
   // 备注
   LinearLayout nr=ui.layout(true);nr.setGravity(Gravity.CENTER_VERTICAL);
   nr.addView(ui.label("备注",14,SUB,true),ui.size(ui.dp(40),-2));
-  EditText note=new EditText(ui);note.setHint("备注");note.setText(e.note==null?"":e.note);note.setSingleLine(true);note.setTextSize(15);note.setTextColor(INK);note.setHintTextColor(0xff93a3a1);note.setBackground(ui.box(WHITE,12));note.setPadding(ui.dp(10),ui.dp(11),ui.dp(10),ui.dp(11));
+  EditText note=new EditText(ui);note.setHint("备注");note.setText(e.note==null?"":e.note);note.setSingleLine(true);note.setTextSize(15);note.setTextColor(INK);note.setHintTextColor(Screen.MUTED);note.setBackground(ui.box(WHITE,12));note.setPadding(ui.dp(10),ui.dp(11),ui.dp(10),ui.dp(11));
   LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(0,-2,1);nlp.leftMargin=ui.dp(8);nr.addView(note,nlp);
   body.addView(nr);
   final FrameLayout noteSlot=new FrameLayout(ui);

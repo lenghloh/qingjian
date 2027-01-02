@@ -119,7 +119,7 @@ public class OrderRegression {
   View sheet=sheetView();assertTrue(text(sheet,"全部时间").isSelected());
   find(sheet,EditText.class,null).setText("SAMPLE");tap(text(sheet,"搜索"));
   assertNotNull(text(s.col,"全部时间 · 命中 3 笔"));
-  assertNotNull(text(s.col,"支出 ¥34.50 / 收入 ¥200.00"));
+  assertNotNull(text(s.col,"¥34.50"));assertNotNull(text(s.col,"¥200.00"));
   s.selectAllMatching();assertEquals(3,s.selected.size());
   s.search();frames(200);sheet=sheetView();tap(text(sheet,"仅当月"));tap(text(find(sheet,HorizontalScrollView.class,null),"SAMPLE"));
   assertEquals(2,s.load().hits);assertEquals(0,s.load().gross);assertTrue(s.selected.isEmpty());
@@ -189,6 +189,101 @@ public class OrderRegression {
   }
   PayReview.list(s);frames(300);View panel=sheetView();assertNotNull(text(panel,"修改"));
   tap(text(panel,"忽略"));tap(text(panel,"确认记账"));assertEquals(500,s.load().gross);
+ }
+ @Test public void settingsHierarchyAndModes(){
+  s.home(3);frames(250);
+  assertNull(text(s.page,"设置"));
+  int prev=-1;
+  for(String group:new String[]{"软件更新","自动记账","账单与同步","外观与体验"}){
+   int i=s.col.indexOfChild(text(s.col,group));assertTrue(i>prev);prev=i;
+  }
+  assertTrue(text(s.col,"直接入账").isSelected());
+  tap(text(s.col,"扫码先确认"));assertNotNull(text(sheetView(),"授权方式"));
+  tap(text(sheetView(),"取消"));assertFalse(s.db.prefs.getBoolean(PayReview.REVIEW,false));
+  s.db.prefs.edit().putBoolean(PayReview.REVIEW,true).apply();s.draw();
+  tap(text(s.col,"直接入账"));assertFalse(s.db.prefs.getBoolean(PayReview.REVIEW,false));
+  tap((View)text(s.col,"支出统计包含可报销").getParent());assertTrue(s.db.includeReimbursable());
+  for(int code:new int[]{91,9}){
+   View before=s.page;s.onRequestPermissionsResult(code,new String[0],new int[0]);assertNotSame(before,s.page);
+  }
+  s.openMotion();s.openShots(false);assertFalse(s.motionPage);assertTrue(s.shotsPage);
+  s.onBackPressed();assertFalse(s.shotsPage);assertEquals(3,s.tab);
+  s.openEdition();s.openMotion();assertFalse(s.editionPage);assertTrue(s.motionPage);
+  s.onBackPressed();assertFalse(s.motionPage);assertEquals(3,s.tab);
+ }
+ @Test public void unlinkNeedsConfirmation()throws Exception{
+  sample("keep","2026-12-01","支出","交通",200,"");
+  s.db.prefs.edit().putString("pausedPair","{}").apply();
+  s.openEdition();frames(250);assertNotNull(text(s.col,"已暂停"));
+  tap(text(s.col,"取消配对"));tap(text(sheetView(),"取消"));
+  assertTrue(s.db.prefs.contains("pausedPair"));
+  tap(text(s.col,"取消配对"));tap(text(sheetView(),"取消配对"));
+  assertFalse(s.db.prefs.contains("pausedPair"));assertNotNull(s.db.local("keep"));
+  assertNotNull(text(s.col,"未配对"));
+ }
+ @Test public void preserveDraftPayment()throws Exception{
+  JSONObject data=new JSONObject().put("merchant","样例").put("note","报酬").put("category","工资")
+    .put("type","收入").put("date","2024-02-29").put("time","").put("cents",1234);
+  PayReview.table(s.db).execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{"draft",1,"test",1234,data.toString()});
+  PayReview.edit(s,"draft");frames(250);
+  assertNotNull(text(sheetView(),"报酬"));tap(text(sheetView(),"确认记账"));
+  JSONObject saved=s.db.local("draft");assertEquals("报酬",saved.getString("note"));
+  assertEquals("收入",saved.getString("type"));assertEquals(1234,saved.getLong("cents"));
+ }
+ @Test public void batchAndExportBoundaries()throws Exception{
+  sample("mirror","2023-12-31","支出","餐饮",100,"");
+  sample("local","2024-02-29","支出","餐饮",300,"");
+  sample("after","2024-03-01","收入","工资",500,"00:00");
+  s.db.updateLocal("local",s.db.local("local").put("note","午餐"));
+  s.selected.add("#98");s.selected.add("L:local");s.applyBatchEdit("",null,"交通",false);
+  assertEquals("午餐",s.db.local("local").getString("note"));
+  s.month=s.calendarFor("2024-02-29");s.home(0);s.saveNote(s.load().list.get(0),"晚餐");
+  assertEquals(300,s.db.local("local").getLong("cents"));
+  LedgerExport.Summary total=LedgerExport.summarize(s.db,"2023-12-31","2024-02-29");
+  assertEquals(2,total.count);assertEquals(400,total.spentCents);
+  java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+  assertEquals(2,LedgerExport.write(s.db,bytes,"2023-12-31","2024-02-29"));
+  assertTrue(bytes.toString("UTF-8").contains("2024-02-29"));
+  s.db.editMirror(98,null,true);
+  try{s.db.editMirror(98,new JSONObject().put("note","过时编辑"),false);fail();}catch(IllegalStateException expected){}
+  assertEquals(1,s.db.count("SELECT count(*) FROM edits WHERE pc=98 AND op='remove'"));
+ }
+ @Test public void allThemeSurfaces()throws Exception{
+  for(String theme:new String[]{AppTheme.QINGJIAN,AppTheme.CYRENE,AppTheme.CASTORICE}){
+   AppTheme.set(s,theme);s.home(3);frames(200);
+   assertNotNull(text(s.col,AppTheme.labelOf(s)));
+   TextView danger=Sheet.control(s,"删除",true);
+   assertEquals(Screen.SPENT_TEXT,danger.getCurrentTextColor());
+   assertEquals(Screen.SUB,Sheet.control(s,"取消",false).getCurrentTextColor());
+   assertNotNull(WidgetTheme.quick(s,40,0));assertNotNull(WidgetTheme.today(s,40,0));
+   s.home(0);s.flow="all";s.query="样例";s.draw();tap(text(s.col,"样例"));
+   EditText input=find(sheetView(),EditText.class,null);assertEquals(Screen.MUTED,input.getCurrentHintTextColor());
+   assertEquals("样例",input.getText().toString());dialog().dismiss();
+  }
+  AppTheme.set(s,AppTheme.QINGJIAN);
+ }
+ @Test public void themeLauncherAndSharedIntent()throws Exception{
+  android.content.pm.PackageManager pm=s.getPackageManager();
+  for(AppTheme.Spec spec:AppTheme.ALL){
+   AppTheme.set(s,spec.id);AppTheme.syncLauncherIcon(s);
+   for(AppTheme.Spec other:AppTheme.ALL){
+    android.content.ComponentName cn=new android.content.ComponentName(s.getPackageName(),s.getPackageName()+other.alias);
+    assertEquals(spec==other?1:2,pm.getComponentEnabledSetting(cn));
+   }
+  }
+  AppTheme.set(s,AppTheme.QINGJIAN);AppTheme.syncLauncherIcon(s);
+  android.content.Intent share=new android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+   .putExtra(android.content.Intent.EXTRA_TEXT,"午餐 25");
+  s.onNewIntent(share);
+  assertEquals("午餐 25",s.pendingText);
+  assertEquals(android.content.Intent.ACTION_MAIN,s.getIntent().getAction());
+  s.pendingText=null;
+  s.onNewIntent(new android.content.Intent(android.content.Intent.ACTION_SEND).setType("image/png"));
+  assertFalse(s.ocrBusy);
+  String key=java.util.UUID.randomUUID().toString();
+  android.content.Intent edit=Shadows.shadowOf(PayReview.action(s.db,key,PayReview.EDIT)).getSavedIntent();
+  assertEquals(Main.class.getName(),edit.getComponent().getClassName());
+  assertEquals(key,edit.getData().getLastPathSegment());
  }
  @Test public void reimbursementUpgrade(){
   try(android.database.sqlite.SQLiteDatabase sql=android.database.sqlite.SQLiteDatabase.create(null)){
@@ -515,7 +610,7 @@ public class OrderRegression {
  }
  @Test public void personalSettings(){
   s.home(3);assertNull(text(root(),"分类管理"));
-  assertNotNull(text(root(),"导出账单到手机"));assertNotNull(text(root(),"将账单同步到电脑"));
+  assertNotNull(text(root(),"导出账单到手机"));assertNotNull(text(root(),"电脑同步"));
  }
  @Test public void openOrder(){
   s.reorderCategories();
@@ -565,7 +660,7 @@ public class OrderRegression {
     assertTrue(r>prev&&r<=1);prev=r;
    }
   }
-  s.home(3);tap(text(s.page,"设置"));
+  s.home(3);tap((View)text(s.page,"交互动效").getParent());
   ViewGroup card=(ViewGroup)find(s.page,SeekBar.class,null).getParent();
   java.util.ArrayList<SeekBar> bars=new java.util.ArrayList<>();
   for(int i=0;i<card.getChildCount();i++)if(card.getChildAt(i) instanceof SeekBar)bars.add((SeekBar)card.getChildAt(i));
@@ -639,7 +734,7 @@ public class OrderRegression {
    entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(100);
    entryTouch(button,MotionEvent.ACTION_MOVE,1.2f);entryTouch(button,MotionEvent.ACTION_UP,.5f);frames(200);
    assertEquals(0,s.addStep);assertNull(s.heldButton);assertNull(s.staged);assertEquals(1,((ViewGroup)s.page.getParent()).getChildCount());
-   s.home(3);frames(300);tap(text(s.page,"设置"));frames(300);
+   s.home(3);frames(300);tap((View)text(s.page,"交互动效").getParent());frames(300);
    button=text(s.page,"记一笔");
    entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(40);entryTouch(button,MotionEvent.ACTION_CANCEL,.5f);
    frames(200);assertNull(s.pressAnimator);assertNull(s.staged);assertEquals(1,((ViewGroup)s.page.getParent()).getChildCount());
@@ -659,7 +754,7 @@ public class OrderRegression {
    assertTrue(defaultRadius(i/1000f)>defaultRadius((i-1)/1000f));
  }
  @Test public void entryTimingPreview(){
-  motion(1);s.home(3);frames(300);tap(text(s.page,"设置"));frames(300);
+  motion(1);s.home(3);frames(300);tap((View)text(s.page,"交互动效").getParent());frames(300);
   assertEquals(600,s.entryMs());
   SeekBar first=find(s.page,SeekBar.class,null);
   first.setProgress(14);
@@ -677,7 +772,7 @@ public class OrderRegression {
    assertTrue(((View)text(s.page,"记一笔").getParent()).performClick());
    assertEquals(900,s.reveal.getDuration());frames(1000);assertNotNull(text(s.page,"管理"));
    s.onBackPressed();assertEquals(900,s.reveal.getDuration());frames(1000);
-   tap(text(s.page,"设置"));tap(text(s.page,"恢复默认"));
+   tap((View)text(s.page,"交互动效").getParent());tap(text(s.page,"恢复默认"));
    assertEquals(600,s.entryMs());
   }finally{ShadowChoreographer.setPaused(false);}
  }
@@ -870,7 +965,7 @@ public class OrderRegression {
   assertTrue(Sync.push(s.db,link));assertEquals(9,s.db.seq());assertFalse(link.downloadAttempted);
   assertFalse(s.db.prefs.contains("updateRetry"));assertFalse(s.db.prefs.contains("update"));
   s.home(3);assertNull(text(s.page,"电脑推送更新"));assertNotNull(text(s.page,"GitHub 更新"));
-  assertTrue(s.col.indexOfChild(text(s.col,"软件更新"))<s.col.indexOfChild(text(s.col,"支付通知")));
+  assertTrue(s.col.indexOfChild(text(s.col,"软件更新"))<s.col.indexOfChild(text(s.col,"自动记账")));
   link.update=false;assertTrue(Sync.push(s.db,link));
  }
  void swipe(float dx,float dy){

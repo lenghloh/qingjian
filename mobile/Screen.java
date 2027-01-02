@@ -174,10 +174,19 @@ abstract class Screen extends Activity{
   if(fn!=null){v.setOnClickListener(fn);pressable(v);}
   return v;
  }
- void openEdition(){motionPage=false;tab=3;editionPage=true;shotsPage=false;addStep=0;draw();}
- void openShots(boolean fromAdd){shotsPage=true;shotsFromAdd=fromAdd;editionPage=false;draw();}
- void closeShots(){shotsPage=false;if(shotsFromAdd){addStep=1;}else{tab=3;addStep=0;}draw();}
- void home(int index){motionPage=false;editionPage=false;shotsPage=false;tab=index;filter="";query="";flow=index==0?"out":"all";limit=40;addStep=0;selecting=false;selected.clear();draw();}
+ void clearSelection(){selecting=false;selected.clear();selCount=null;}
+ void clearSubpages(){editionPage=motionPage=shotsPage=shotsFromAdd=false;}
+ void openEdition(){clearSubpages();clearSelection();tab=3;editionPage=true;addStep=0;draw();}
+ void openMotion(){clearSubpages();clearSelection();tab=3;motionPage=true;addStep=0;draw();}
+ void openShots(boolean fromAdd){
+  clearSubpages();clearSelection();shotsPage=true;shotsFromAdd=fromAdd;
+  if(!fromAdd){tab=3;addStep=0;}draw();
+ }
+ void closeShots(){
+  boolean entry=shotsFromAdd;clearSubpages();
+  if(entry){addStep=1;draw();}else home(3);
+ }
+ void home(int index){clearSubpages();clearSelection();tab=index;filter="";query="";flow=index==0?"out":"all";limit=40;addStep=0;draw();}
  void hideSoft(){try{InputMethodManager im=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(im!=null&&getCurrentFocus()!=null)im.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(),0);}catch(Exception ignored){}}
  // Keep the previous page only while the circular transition is visible.
  static final class EntryPage extends LinearLayout{
@@ -442,7 +451,7 @@ abstract class Screen extends Activity{
    returnOffset=currentList.getChildAt(0).getTop();
   }
   if(settingsScroll!=null)returnScroll=settingsScroll.getScrollY();
-  fromNav=true;addReimbursable=false;addStep=1;addType="支出";addAmount="0";addNoteText="";addCat="";
+  clearSelection();fromNav=true;addReimbursable=false;addStep=1;addType="支出";addAmount="0";addNoteText="";addCat="";
   addDate=entryDate();
   drawPage(1);
  }
@@ -454,7 +463,12 @@ abstract class Screen extends Activity{
   if(heldButton!=null&&event.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN)stopPress(true);
   return closingEntry||super.dispatchTouchEvent(event);
  }
- void draw(){drawPage(0);}
+ void draw(){
+  int y=tab==3&&lastScreenKey==screenKey()&&settingsScroll!=null?settingsScroll.getScrollY():0;
+  drawPage(0);
+  ScrollView restored=settingsScroll;
+  if(y>0&&restored!=null)restored.post(()->restored.scrollTo(0,y));
+ }
  void drawPage(int direction){
   EntryPage previous=page;
   EntryPage ready=direction>0&&heldButton!=null&&animEnabled()?staged:null;
@@ -538,8 +552,7 @@ abstract class Screen extends Activity{
   String[] names={"明细","统计","日历","我的"};
   boolean detailPage=tab==3&&(editionPage||motionPage);
   if(detailPage){head.addView(chip("‹  我的",v->home(3)));space(head,12);}
-  TextView title=label(detailPage?(motionPage?"设置":editionTitle()):tab==0?"青简":names[tab],23,INK,true);fill(head,title);
-  if(tab==3&&!detailPage)head.addView(chip("设置",v->{motionPage=true;draw();}));
+  TextView title=label(detailPage?(motionPage?"交互动效":editionTitle()):tab==0?"青简":names[tab],23,INK,true);fill(head,title);
   if(tab==1){
    head.addView(pillBtn(period==DAILY?"今天":period==YEARLY?"今年":"本月",v->{month=Calendar.getInstance();home(1);}));
   }else if(tab<=CALENDAR){
@@ -556,7 +569,7 @@ abstract class Screen extends Activity{
    if(detailPage&&motionPage){
     settingsScroll=sc;motionSettings(root);if(switched)enterAnim(col);return;
    }
-   if(detailPage){m().editionSettings();if(switched)enterAnim(col);return;}
+   if(detailPage){settingsScroll=sc;m().editionSettings();if(switched)enterAnim(col);return;}
    settingsScroll=sc;m().settings();if(switched)enterAnim(col);
   }
   View navLine=new View(this);navLine.setBackgroundColor(LINE);root.addView(navLine,size(-1,Math.max(1,dp(1))));
@@ -578,7 +591,7 @@ abstract class Screen extends Activity{
    iconWrap.addView(new Icons.Glyph(this,names[k],color),new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
    slot.addView(iconWrap,size(dp(46),dp(28)));space(slot,3);
    TextView navLabel=label(names[k],11,color,active);navLabel.setGravity(Gravity.CENTER);slot.addView(navLabel);
-   slot.setContentDescription(names[k]);slot.setSelected(active);slot.setOnClickListener(v->{if(tab!=k||editionPage)home(k);});
+   slot.setContentDescription(names[k]);slot.setSelected(active);slot.setOnClickListener(v->{if(tab==k&&selecting){clearSelection();draw();}else if(tab!=k||editionPage||motionPage||!query.isEmpty()||!filter.isEmpty())home(k);});
    pressable(slot);fill(nav,slot);
   }
   root.addView(nav,size(-1,-2));
@@ -975,7 +988,10 @@ abstract class Screen extends Activity{
   if(selecting&&(tab==0||tab==CALENDAR)){col.addView(selectionBar(a));space(col,8);}
   list.addHeaderView(col,null,false);
   if(a.hits>a.list.size()){
-   TextView more=chip("再看 40 笔",v->{int n=limit;limit+=40;draw();currentList.setSelection(n+1);});list.addFooterView(more,null,false);
+   TextView more=label("再看 40 笔",14,SUB,true);
+   more.setGravity(Gravity.CENTER);more.setBackground(pressFillBg(SUBTLE,0x180d6b5d,16));
+   more.setOnClickListener(v->{int n=limit;limit+=40;draw();currentList.setSelection(n+1);});pressable(more);
+   LinearLayout footer=layout(false);footer.addView(more,size(-1,dp(50)));list.addFooterView(footer,null,false);
   }
   list.setAdapter(new Transactions(a));currentList=list;
   if(monthAnimDir!=0&&animEnabled()){
@@ -1183,7 +1199,7 @@ abstract class Screen extends Activity{
    space(t,2);
    TextView amtV=amountLabel(amounts[i],11,on?0xcce9f2ee:MUTED);amtV.setGravity(Gravity.CENTER);t.addView(amtV,size(-1,dp(17)));
    final String key=keys[i];
-   t.setOnClickListener(v->{if(!flow.equals(key)){flow=key;limit=40;draw();}});pressable(t);
+   t.setOnClickListener(v->{if(!flow.equals(key)){clearSelection();flow=key;limit=40;draw();}});pressable(t);
    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);if(i>0)lp.leftMargin=dp(3);
    seg.addView(t,lp);
   }
@@ -1201,7 +1217,7 @@ abstract class Screen extends Activity{
   space(sel,6);
   sel.addView(chip("修改",v->batchEdit()));
   space(sel,6);
-  TextView del=chip("删除",v->confirmBatchDelete());del.setTextColor(0xffad392f);del.setBackground(pressFillBg(0xfffdf1ee,0x20c34a3a,99));sel.addView(del);
+  TextView del=chip("删除",v->confirmBatchDelete());del.setTextColor(SPENT_TEXT);del.setBackground(pressFillBg(SPENT_BG,0x20c34a3a,99));sel.addView(del);
   space(sel,6);
   sel.addView(chip("取消",v->{selecting=false;selected.clear();selCount=null;draw();}));
   return sel;
@@ -1235,45 +1251,57 @@ abstract class Screen extends Activity{
   if(selected.isEmpty()){say("先勾选要删除的账单");return;}
   Sheet.confirm(this,"删除选中的 "+selected.size()+" 笔账单？",m().deletionWarning(false),"删除",this::performBatchDelete);
  }
- void performBatchDelete(){
-  int n=0;
-  for(String key:selected){
-   try{
-    if(key.startsWith("L:"))db.deleteLocal(key.substring(2));
-    else db.editMirror(Long.parseLong(key.substring(1)),null,true);
-    n++;
-   }catch(Exception ignored){}
+ // Resolve the visible row and write the change in the same transaction as the sync queue.
+ boolean mutateRow(String key,JSONObject fields,boolean remove)throws JSONException{
+  if(key==null||key.length()<2)return false;
+  if(key.startsWith("L:")){
+   String id=key.substring(2);
+   JSONObject data=db.local(id);if(data==null)return false;
+   if(remove)db.deleteLocal(id);
+   else{
+    for(Iterator<String> it=fields.keys();it.hasNext();){
+     String k=it.next();data.put(k,fields.get(k));
+    }
+    if(fields.has("amount"))data.put("cents",Store.cents(fields.getString("amount")));
+    db.updateLocal(id,data);
+   }
+  }else{
+   long pc=Long.parseLong(key.substring(1));
+   if(!db.hasMirrorRow(pc))return false;
+   db.editMirror(pc,fields,remove);
   }
-  selecting=false;selected.clear();selCount=null;draw();
-  say("已删除 "+n+" 笔");
+  return true;
+ }
+ int mutateRows(Collection<String> keys,JSONObject fields,boolean remove){
+  android.database.sqlite.SQLiteDatabase sql=db.getWritableDatabase();
+  int count=0;
+  sql.beginTransactionNonExclusive();
+  try{
+   for(String key:keys)if(mutateRow(key,fields,remove))count++;
+   sql.setTransactionSuccessful();
+  }catch(Exception ex){return -1;}
+  finally{sql.endTransaction();}
+  return count;
+ }
+ void applySelection(Collection<String> ids,JSONObject fields,boolean remove,String date){
+  int expected=ids.size(),n=mutateRows(ids,fields,remove);
+  if(n<0){say("未能保存，本次操作已撤销");return;}
+  clearSelection();
+  if(date!=null&&n>0&&!globalSearch())month=calendarFor(date);
+  draw();
+  say((remove?"已删除 ":"已修改 ")+n+" 笔"+(n<expected?"，其余账单已变化，请重新核对":""));
   if(n>0)m().autoSend();
  }
- // ================= 批量修改日期/分类/备注 =================
+ void performBatchDelete(){applySelection(selected,null,true,null);}
  void batchEdit(){entrySheets.batchEdit();}
  void applyBatchEdit(String note,String date,String cat,boolean income){
-  int n=0;
   try{
-   for(String key:selected){
-    JSONObject f=new JSONObject();
-    if(date!=null)f.put("date",date);
-    if(cat!=null)f.put("category",cat).put("type",typeFor(cat,income,"支出"));
-    if(note!=null)f.put("note",note);
-    if(f.length()==0)continue;
-    if(key.startsWith("L:")){
-     String id=key.substring(2);
-     JSONObject o=db.local(id);if(o==null)continue;
-     for(java.util.Iterator<String> it=f.keys();it.hasNext();){String k=it.next();o.put(k,f.get(k));}
-     db.updateLocal(id,o);
-    }else{
-     db.editMirror(Long.parseLong(key.substring(1)),f,false);
-    }
-    n++;
-   }
-  }catch(Exception e){say("部分修改未完成");}
-  selecting=false;selected.clear();selCount=null;
-  if(date!=null)month=calendarFor(date);
-  draw();say("已修改 "+n+" 笔");
-  if(n>0)m().autoSend();
+   JSONObject f=new JSONObject();
+   if(date!=null)f.put("date",date);
+   if(cat!=null)f.put("category",cat).put("type",typeFor(cat,income,"支出"));
+   if(note!=null&&!note.isEmpty())f.put("note",note);
+   if(f.length()>0)applySelection(selected,f,false,date);
+  }catch(JSONException ex){say("请检查要修改的内容");}
  }
  boolean categoryMatch(String category,String kind,String target){
   String name=category==null||category.isEmpty()?"待分类":category.split("/",2)[0];
@@ -1309,14 +1337,8 @@ abstract class Screen extends Activity{
   panel.dialog.show();
  }
  void doDeleteCategory(String cat,List<String> ids){
-  int n=ids.size();
-  for(String key:ids){
-   if(key.startsWith("#"))db.editMirror(Long.parseLong(key.substring(1)),null,true);
-   else db.deleteLocal(key.substring(2));
-  }
   if(filter.equals(cat))filter="";
-  draw();say("已删除 "+n+" 笔");
-  if(n>0)m().autoSend();
+  applySelection(ids,null,true,null);
  }
  TextView amountLabel(String text,int max,int color){
   TextView t=num(label(text,max,color,true));t.setSingleLine();t.setHorizontallyScrolling(false);

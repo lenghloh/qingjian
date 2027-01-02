@@ -16,7 +16,7 @@ public class Main extends BookActivity{
   if(!TodayWidget.OPEN.equals(action)&&!QuickWidget.OUT.equals(action)&&!QuickWidget.IN.equals(action)){super.receiveIntent();return;}
   getIntent().setAction(Intent.ACTION_MAIN);
   Runnable open=()->{
-   hideSoft();tab=0;editionPage=false;shotsPage=false;selecting=false;selected.clear();
+   hideSoft();tab=0;clearSubpages();clearSelection();
    filter=query="";flow="out";motionPage=false;limit=40;
    if(TodayWidget.OPEN.equals(action)){month=Calendar.getInstance();tab=0;addStep=0;return;}
    addStep=1;addReimbursable=false;addType=QuickWidget.IN.equals(action)?"收入":"支出";
@@ -30,10 +30,19 @@ public class Main extends BookActivity{
   }else open.run();
  }
  @Override void onThemeChanged(){AppTheme.syncLauncherIcon(this);TodayWidget.changed(this);QuickWidget.changed(this);}
+ String syncStatus(){
+  if(!db.syncEnabled())return db.prefs.contains("pausedPair")?"已暂停":"未配对";
+  if(busy)return "连接中";
+  if(db.prefs.getBoolean("syncFailed",false))return "待同步";
+  if(db.prefs.getLong("pull",0)==0||db.prefs.getString("pair","").contains("\"invite\""))return "待首次同步";
+  if(db.pending())return "待同步";
+  return "已同步";
+ }
  @Override void editionRow(LinearLayout card){
-  settingsRow(card,"桌面小组件",v->QuickWidget.settings(this));
-  addCardDivider(card);
-  settingsRow(card,"将账单同步到电脑",v->openEdition());
+  settingsRowBadge(card,"电脑同步",syncStatus(),false,v->openEdition());
+ }
+ @Override void appearanceRows(LinearLayout card){
+  addCardDivider(card);settingsRow(card,"桌面小组件",v->QuickWidget.settings(this));
  }
  @Override void updateSection(){
   space(col,6);txt("软件更新",17);
@@ -77,9 +86,16 @@ public class Main extends BookActivity{
   if(!db.syncEnabled())return super.deletionWarning(single);
   return single?"同步后也会从电脑移除。":"手机和电脑账本会一起删除，不可恢复。";
  }
+ final Runnable refreshSettings=()->{
+  if(!isDestroyed()&&db.visible&&addStep==0&&tab==3&&!shotsPage&&!motionPage&&!busy)draw();
+ };
  final SharedPreferences.OnSharedPreferenceChangeListener onChange=(prefs,name)->{
-  if(("ghReady".equals(name)||"ghStatus".equals(name))&&db!=null&&db.visible&&!isDestroyed())
-   runOnUiThread(()->{if(!isDestroyed()&&db.visible&&addStep==0&&tab==3&&!editionPage&&!shotsPage&&!motionPage)draw();});
+  if(tab!=3||db==null||!db.visible||isDestroyed())return;
+  boolean sync="pull".equals(name)||"msg".equals(name)||"syncFailed".equals(name);
+  boolean dashboard="ghReady".equals(name)||"ghStatus".equals(name)||"live".equals(name)||"reviewChanged".equals(name);
+  if(sync||dashboard&&!editionPage){
+   View root=getWindow().getDecorView();root.removeCallbacks(refreshSettings);root.post(refreshSettings);
+  }
  };
  protected void onCreate(Bundle b){super.onCreate(b);
   AppTheme.syncLauncherIcon(this);
@@ -93,7 +109,7 @@ public class Main extends BookActivity{
   super.onStart();TodayWidget.changed(this);QuickWidget.changed(this);db.prefs.registerOnSharedPreferenceChangeListener(onChange);ReleaseUpdates.foreground(this);
   if(db.syncEnabled()&&System.currentTimeMillis()-db.prefs.getLong("pull",0)>120000)db.schedule();
  }
- protected void onStop(){db.prefs.unregisterOnSharedPreferenceChangeListener(onChange);super.onStop();}
+ protected void onStop(){getWindow().getDecorView().removeCallbacks(refreshSettings);db.prefs.unregisterOnSharedPreferenceChangeListener(onChange);super.onStop();}
  protected void onResume(){
   super.onResume();
   if(PayReview.EDIT.equals(getIntent().getAction())&&getIntent().getData()!=null){
@@ -115,7 +131,7 @@ public class Main extends BookActivity{
    p.put("meshOnly",onlyMesh);
    String old=db.prefs.getString("identity","");
    if(!old.isEmpty()&&!old.equals(cert))return false;
-   db.prefs.edit().remove("pausedPair").putBoolean("devicePair",true).putString("identity",cert).putString("pair",p.toString()).putBoolean("meshOnly",onlyMesh).putBoolean("remote",true).putBoolean("unpaired",false).remove("msg").apply();
+   db.prefs.edit().remove("syncFailed").remove("pull").remove("pausedPair").putBoolean("devicePair",true).putString("identity",cert).putString("pair",p.toString()).putBoolean("meshOnly",onlyMesh).putBoolean("remote",true).putBoolean("unpaired",false).remove("msg").apply();
    db.periodic();
    return true;
   }catch(Exception e){return false;}
@@ -126,78 +142,107 @@ public class Main extends BookActivity{
  }
  public void onRequestPermissionsResult(int code,String[] perms,int[] result){
   super.onRequestPermissionsResult(code,perms,result);
+  if(code==91||code==9){draw();return;}
   if(code==88&&result.length>0&&result[0]==0)scan();
   else if(code==88)say("请允许使用相机，或继续本机记账");
  }
  // ============ 我的 / 同步设置 ============
  @Override void editionSettings(){
-  if(!db.syncEnabled()){
-   boolean paused=db.prefs.contains("pausedPair");
-   txt("开启后，会将手机里已有和新增的账单同步到你的电脑，也会取回电脑上的账单。修改和删除会在两端生效。",14);
-   if(paused){
-    button("恢复同步",v->{db.resumeSync();send();});
-    button("重新扫码配对",v->scan());
-   }else{
-    txt("在电脑上双击「手机扫码配对.cmd」，再用手机扫描二维码。",14);
-    button("扫码开启同步",v->scan());
-   }
-   return;
+  boolean linked=db.syncEnabled(),paused=!linked&&db.prefs.contains("pausedPair");
+  String state=syncStatus();
+  LinearLayout card=layout(false);
+  card.setPadding(pad,pad,pad,pad);card.setBackground(cardBg(20));elevate(card,1.5f);
+  LinearLayout title=layout(true);fill(title,label("同步状态",17,INK,true));
+  title.addView(badge(state,"已同步".equals(state)));card.addView(title);space(card,10);
+  long last=linked||paused?db.prefs.getLong("pull",0):0;
+  card.addView(num(label("上次同步  "+(last>0?fmt("yyyy年M月d日 HH:mm",new Date(last)):"暂无记录"),13,SUB,false)));
+  space(card,9);
+  String hint=paused?"账单继续保存在手机，恢复后同步待处理的修改。":
+    !linked?"在电脑运行「手机扫码配对.cmd」，用手机扫码。开启后双方会同步账单、修改和删除。":
+    db.prefs.getString("msg",last>0?"账单保存在手机，连接到电脑后自动同步。":"请在配对码生成后 24 小时内完成首次同步。");
+  status=label(busy?"正在连接电脑…":hint,13,MUTED,false);
+  status.setLineSpacing(dp(3),1);card.addView(status);
+  String detail=db.prefs.getString("detailMsg","");
+  if(linked&&!detail.isEmpty()){space(card,5);card.addView(label(detail,12,SPENT_TEXT,false));}
+  space(card,14);
+  LinearLayout buttons=layout(true);
+  TextView primary=Sheet.control(this,linked?"立即同步":paused?"恢复同步":"扫码开启同步",true);
+  primary.setOnClickListener(v->{if(!linked&&!paused)scan();else{if(paused)db.resumeSync();send();}});
+  primary.setEnabled(!busy);primary.setAlpha(busy?.6f:1);
+  buttons.addView(primary,new LinearLayout.LayoutParams(0,dp(46),1));
+  if(linked){
+   space(buttons,10);
+   TextView pause=Sheet.control(this,"暂停同步",false);
+   pause.setOnClickListener(v->pauseSync());
+   buttons.addView(pause,new LinearLayout.LayoutParams(0,dp(46),1));
   }
-  boolean pending=db.prefs.getString("pair","").contains("\"invite\"");
-  Switch enabled=new Switch(this);enabled.setText("自动同步账单");enabled.setTextSize(16);enabled.setTextColor(INK);
-  enabled.setChecked(true);enabled.setMinHeight(dp(50));col.addView(enabled);
-  enabled.setOnCheckedChangeListener((v,on)->{if(!on)pauseSync();});
-  status=txt(busy?"正在连接电脑…":db.prefs.getString("msg",pending?"请在生成二维码后 24 小时内完成首次同步。":"账单先保存在手机，连接电脑后自动同步。"),14);
-  {
-   button("立即同步",v->send());
-   button("登录内置 Tailscale（不在家时同步用）",v->login());
-   button("扫码重新配对",v->scan());
-   txt("上次同步  "+(db.prefs.getLong("pull",0)==0?"等待首次同步":fmt("M 月 d 日 HH:mm",new Date(db.prefs.getLong("pull",0)))),13);
-   if(!db.prefs.getString("detailMsg","").isEmpty()){txt(db.prefs.getString("detailMsg",""),13);db.prefs.edit().remove("detailMsg").apply();}
-   Switch sw=new Switch(this);sw.setText("允许后台任务使用移动网络");sw.setChecked(db.prefs.getBoolean("remote",true));col.addView(sw);
-   sw.setOnCheckedChangeListener((v,on)->{db.prefs.edit().putBoolean("remote",on).apply();getSystemService(JobScheduler.class).cancel(71);getSystemService(JobScheduler.class).cancel(72);db.periodic();if(db.pending())db.schedule();});
-   space(col,8);
-   button("取消配对",v->{
-    pauseSync();
-    db.prefs.edit().remove("pausedPair").remove("pull").putBoolean("unpaired",true).apply();
-   });
-  }
+  card.addView(buttons);col.addView(card);
+  if(!linked&&!paused)return;
+  LinearLayout options=group("连接选项");
+  settingsRowBadge(options,"内置 Tailscale",db.prefs.getBoolean("tailscaleReady",false)?"已登录":"登录",false,v->{
+   if(!db.syncEnabled())say("请先恢复同步");else login();
+  });
+  fullDivider(options);
+  LinearLayout mobile=layout(true);mobile.setPadding(pad,0,pad,0);mobile.setMinimumHeight(dp(56));
+  fill(mobile,label("允许后台使用移动网络",15,INK,false));
+  Switch sw=new Switch(this);sw.setContentDescription("允许后台使用移动网络");
+  sw.setChecked(db.prefs.getBoolean("remote",true));
+  sw.setThumbTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{GREEN,MUTED}));
+  sw.setTrackTintList(android.content.res.ColorStateList.valueOf(MINT_DEEP));
+  sw.setOnCheckedChangeListener((v,on)->{
+   db.prefs.edit().putBoolean("remote",on).apply();
+   JobScheduler js=getSystemService(JobScheduler.class);js.cancel(71);js.cancel(72);
+   db.periodic();if(db.pending())db.schedule();
+  });
+  mobile.setOnClickListener(v->sw.toggle());mobile.addView(sw);options.addView(mobile);
+  fullDivider(options);
+  settingsRow(options,"重新扫码配对",v->{if(!busy)scan();else say("请等待当前连接结束");});
+  space(col,20);
+  TextView remove=Sheet.control(this,"取消配对",false);
+  remove.setOnClickListener(v->Sheet.confirm(this,"取消与电脑的配对？",
+    "将停止自动同步，保留本机账单和待同步的修改。恢复连接需要重新扫描原电脑的配对码。","取消配对",()->{
+     stopSync();db.prefs.edit().remove("pausedPair").remove("pull").remove("syncFailed")
+       .remove("devicePair").remove("meshOnly").putBoolean("unpaired",true).apply();
+     draw();
+    }));
+  col.addView(remove,size(-1,dp(50)));
  }
- void pauseSync(){
+ void stopSync(){
   db.pauseSync();
   if(db.meshUsed)new Thread(()->{try{Mesh.request(db,"",new JSONObject(),"stop","");}catch(Exception|LinkageError ignored){}}).start();
-  home(3);
  }
+ void pauseSync(){stopSync();draw();}
  boolean canInstall(){return Build.VERSION.SDK_INT<26||getPackageManager().canRequestPackageInstalls();}
  void send(){
   if(busy||!db.syncEnabled())return;
   busy=true;draw();
   new Thread(()->{
-   Sync.send(db,false);
-   runOnUiThread(()->{
-    busy=false;
-    if(isDestroyed()||!db.visible||!db.syncEnabled())return;
-    if(addStep==0&&tab==3&&editionPage)draw();
-   });
+   try{Sync.send(db,false);}
+   finally{runOnUiThread(()->{busy=false;refreshSettings.run();});}
   }).start();
  }
  void autoSend(){
   if(!db.syncEnabled())return;
-  new Thread(()->{Sync.send(db,true);runOnUiThread(()->{if(!isDestroyed()&&db.visible&&addStep==0)draw();});}).start();
+  new Thread(()->{Sync.send(db,true);runOnUiThread(()->{if(!isDestroyed()&&db.visible&&addStep==0&&!shotsPage&&!motionPage&&!selecting)draw();});}).start();
+ }
+ boolean canShowLogin(String pair){
+  return !isDestroyed()&&db.visible&&editionPage&&tab==3&&addStep==0&&pair.equals(db.prefs.getString("pair",""));
  }
  void login(){
-  if(busy||!db.syncEnabled())return;busy=true;status.setText("正在连接 Tailscale…");
+  if(busy||!db.syncEnabled())return;
+  String pair=db.prefs.getString("pair","");
+  busy=true;status.setText("正在连接 Tailscale…");
   new Thread(()->{
    try{
      String url=Mesh.request(db,"",new JSONObject(),"login","");
     runOnUiThread(()->{
-     busy=false;if(isDestroyed()||!db.syncEnabled()||!editionPage||tab!=3)return;
+     busy=false;if(!canShowLogin(pair)){refreshSettings.run();return;}
      if(url.startsWith("https://login.tailscale.com/")){
       try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)));}catch(Exception e){say("请安装浏览器");}
       status.setText("在浏览器用电脑所在网络的账号授权，然后返回青简点立即同步。");
      }else{db.prefs.edit().putBoolean("tailscaleReady",true).apply();status.setText("内置 Tailscale 已连接。请点立即同步。");}
     });
-   }catch(Exception|LinkageError e){runOnUiThread(()->{busy=false;if(!db.syncEnabled()||!editionPage||tab!=3)return;status.setText("远程登录未完成，请检查手机联网后重试；同一 Wi-Fi 下可直接同步。");});}
+   }catch(Exception|LinkageError e){runOnUiThread(()->{busy=false;if(!canShowLogin(pair)){refreshSettings.run();return;}status.setText("远程登录未完成，请检查手机联网后重试；同一 Wi-Fi 下可直接同步。");});}
   }).start();
  }
  // ============ 更新包 ============

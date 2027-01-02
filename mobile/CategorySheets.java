@@ -84,7 +84,7 @@ final class CategorySheets {
   Dialog dialog=panel.dialog;
   dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
   if(editing){
-   TextView del=panel.button("删除分类",false);del.setTextColor(0xffb74338);
+   TextView del=panel.button("删除分类",false);
    del.setOnClickListener(v->categoryVisibility(current,incomeDefault,true,()->{dialog.dismiss();after.run();}));
   }
   TextView save=panel.button("保存",true);dialog.show();
@@ -141,7 +141,7 @@ final class CategorySheets {
      row.addView(new Icons.CatIcon(ui,name,ui.catColor(name)),ui.size(ui.dp(40),ui.dp(40)));
      TextView title=ui.label("",15,INK,true);title.setPadding(ui.dp(12),0,ui.dp(5),0);ui.fill(row,title);
      TextView action=ui.chip(archived?"恢复":"删除",null);
-     if(!archived){action.setBackground(ui.pressFillBg(0xfffdf1ee,0x20c34a3a,18));action.setTextColor(0xffad392f);}
+     if(!archived){action.setBackground(ui.pressFillBg(SPENT_BG,0x20c34a3a,18));action.setTextColor(SPENT_TEXT);}
      row.addView(action);
     }else row=(LinearLayout)recycled;
     ((Icons.CatIcon)row.getChildAt(0)).setCat(name,ui.catColor(name));

@@ -26,14 +26,17 @@ final class Sheet {
   actions.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(16));
   root.addView(actions);
  }
- TextView button(String title,boolean primary){
-  int color=title.startsWith("删除")?0xffb34434:GREEN;
-  TextView t=ui.amountLabel(title,15,primary?WHITE:color);
+ static TextView control(Screen ui,String title,boolean primary){
+  boolean danger=title.startsWith("删除")||title.equals("取消配对")||title.equals("清空");
+  TextView t=ui.amountLabel(title,15,danger?SPENT_TEXT:primary?WHITE:SUB);
   t.setGravity(Gravity.CENTER);
-  t.setBackground(ui.pressFillBg(primary?color:WHITE,primary?0x33ffffff:0x180d6b5d,14));
+  t.setBackground(ui.pressFillBg(danger?SPENT_BG:primary?GREEN:SUBTLE,primary&&!danger?0x30ffffff:0x180d6b5d,14));
+  ui.pressable(t);return t;
+ }
+ TextView button(String title,boolean primary){
+  TextView t=control(ui,title,primary);
   if(actions.getChildCount()>0)ui.space(actions,10);
   actions.addView(t,new LinearLayout.LayoutParams(0,ui.dp(46),1));
-  ui.pressable(t);
   return t;
  }
  void action(String title,boolean primary,Runnable task){

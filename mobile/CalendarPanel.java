@@ -64,7 +64,7 @@ final class CalendarPanel {
    if(book.count[d]>0&&marks.getChildCount()==0)marks.addView(ui.marker(selected?WHITE:MUTED),ui.size(ui.dp(5),ui.dp(5)));
    cell.addView(marks,ui.size(-1,ui.dp(5)));
    cell.setSelected(selected);cell.setContentDescription(date+(now?" 今天":"")+"，"+book.count[d]+" 笔，净支出 "+ui.money(book.net[d])+"，收入 "+ui.money(book.income[d]));
-   cell.setOnClickListener(v->{if(!selected){ui.month.set(Calendar.DAY_OF_MONTH,d);ui.limit=40;ui.draw();}});ui.pressable(cell);
+   cell.setOnClickListener(v->{if(!selected){ui.clearSelection();ui.month.set(Calendar.DAY_OF_MONTH,d);ui.limit=40;ui.draw();}});ui.pressable(cell);
    ui.fill(week,cell);
   }
   ui.col.addView(card);ui.space(ui.col,16);

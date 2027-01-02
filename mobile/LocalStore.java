@@ -106,5 +106,8 @@ abstract class LocalStore extends SQLiteOpenHelper{
   getWritableDatabase().execSQL("INSERT OR IGNORE INTO entries(id,stamp,data,state,day) VALUES(?,?,?,?,?)",new Object[]{id,t,o.toString(),state,day});
   if(!amount.isEmpty())schedule();
  }
+ boolean hasMirrorRow(long id){
+  return DatabaseUtils.longForQuery(getReadableDatabase(),"SELECT EXISTS(SELECT 1 FROM mirror WHERE id=?)",new String[]{Long.toString(id)})!=0;
+ }
  int count(String sql){return (int)DatabaseUtils.longForQuery(getReadableDatabase(),sql,null);}
 }
