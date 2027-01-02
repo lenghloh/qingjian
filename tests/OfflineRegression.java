@@ -211,4 +211,18 @@ public class OfflineRegression {
   s.saveParsed(java.util.Collections.singletonList(original),"截图识别",id);
   assertEquals(0,s.shotCount());assertEquals(2,s.db.count("SELECT count(*) FROM entries"));
  }
+ @Test public void possibleRepeatAccessibleWithoutAccessibilityPermission()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();d.prefs.edit().putBoolean("active",true).apply();
+  String[] f={"16.00","面馆","餐饮"};
+  PayReview.accept(d,false,"first","微信支付",t,t,f);
+  PayReview.accept(d,false,"next","微信支付",t+12000,t+12000,f);
+  assertEquals(1,PayReview.count(d));assertEquals(1600,s.load().gross);
+  s.home(3);assertNull(text(root(),"支付页自动识别"));assertNotNull(text(root(),"待确认付款"));
+  s.home(0);waitMs(200);tap(text(s.col,"有 1 笔自动识别账单待确认 · 去核对 ›"));
+  ListView list=find(dialog().getWindow().getDecorView(),ListView.class,null);
+  View row=list.getAdapter().getView(0,null,list);
+  assertNotNull(text(row,"重复，忽略"));tap(text(row,"另记一笔"));
+  assertEquals(0,PayReview.count(d));assertEquals(3200,s.load().gross);
+  s.home(3);assertNull(text(root(),"待确认付款"));
+ }
 }

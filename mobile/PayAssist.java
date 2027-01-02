@@ -12,20 +12,35 @@ public final class PayAssist extends AccessibilityService {
  static volatile boolean connected;
  final ScheduledThreadPoolExecutor worker=new ScheduledThreadPoolExecutor(1);
  volatile int window=-1;
- volatile long generation;
+ // generation invalidates in-flight callbacks. A visit lasts across harmless
+ // title/animation updates to one result, but never across a real departure.
+ volatile long generation,visit;
  volatile String pkg="",activity="";
  enum Result { NONE, PAYMENT, TRANSFER, BLOCKED }
  volatile Result announced=Result.NONE;
  volatile boolean stopped;
  ScheduledFuture<?> queued;
- long lastScan,lastShot=-3000,shotSession=-1,savedSession=-1;
- String savedAmount="",savedMerchant="",savedReference="";
- boolean savedTransfer;
- long absentSince=-1,retrySession=-1,lastSavedAt=-45000;
- String savedChannel="";
- static boolean repeat(String previous,String current,long elapsed){
-  return previous.equals(current)&&elapsed>=0&&elapsed<45000;
+ long lastScan,lastShot=-3000,shotSession=-1,nextPage;
+ // Confined to the single reader thread. No payment history or timeout-based
+ // amount filter here: only PayReview can reconcile different events.
+ static final class Page {
+  final long visit,serial;
+  final String channel,id=UUID.randomUUID().toString();
+  final boolean transfer;
+  long cents;
+  String merchant="",reference="";
+  long retryToken=-1;
+  Page(long visit,long serial,String channel,boolean transfer){
+   this.visit=visit;this.serial=serial;this.channel=channel;this.transfer=transfer;
+  }
+  boolean matches(long visit,String channel,boolean transfer,long amount,String name,String txn){
+   return this.visit==visit&&this.channel.equals(channel)&&this.transfer==transfer
+     &&(amount==0||cents==0||cents==amount)
+     &&(name.isEmpty()||merchant.isEmpty()||name.equals(merchant))
+     &&!PagePayParser.distinctReferences(txn,reference);
+  }
  }
+ Page page;
  static boolean allowShot(long session,long previous,long now,long last){
   return session!=previous&&now-last>=3000;
  }
@@ -37,7 +52,7 @@ public final class PayAssist extends AccessibilityService {
   connected=live;Store.get(this).prefs.edit().putBoolean("pageLive",live).apply();
  }
  void resetWindow(){
-  generation++;announced=Result.NONE;activity="";pkg="";window=-1;
+  generation++;visit++;announced=Result.NONE;activity="";pkg="";window=-1;
   if(queued!=null)queued.cancel(false);
  }
  public void onDestroy(){stopped=true;resetWindow();connection(false);worker.shutdown();super.onDestroy();}
@@ -81,24 +96,31 @@ public final class PayAssist extends AccessibilityService {
     resetWindow();window=id;pkg=p;
    }
    if(e.isPassword()||blocked(cls)){
-    generation++;announced=Result.NONE;if(state)activity=cls;
+    generation++;visit++;announced=Result.NONE;if(state)activity=cls;
     return;
    }
    if(state&&!cls.startsWith("android.")&&!cls.startsWith("androidx.")&&!cls.equals(activity)){
-    generation++;activity=cls;announced=Result.NONE;
+    generation++;visit++;activity=cls;announced=Result.NONE;
    }
    if(blocked(activity)||transferResult(activity)&&!PayReview.transfers(Store.get(this)))return;
    // Do not inspect click text, message bodies or editable fields.
    if(state){
-    Result event=Result.NONE;
-    if(!cls.startsWith("android.widget."))for(CharSequence title:e.getText())event=combine(event,heading(title));
-    if(event!=announced){generation++;announced=event;}
+    Result event=Result.NONE;boolean titled=false;
+    if(!cls.startsWith("android.widget."))for(CharSequence title:e.getText()){
+     titled|=title!=null&&title.length()>0;
+     event=combine(event,heading(title));
+    }
+    if(event!=announced){
+     generation++;
+     if(event==Result.BLOCKED||titled&&event==Result.NONE)visit++;
+     announced=event;
+    }
    }
    if(queued!=null&&!queued.isDone()&&!state)return;
    if(queued!=null&&state)queued.cancel(false);
    long token=generation;
    queued=worker.schedule(()->{
-    try{if(active(token))inspect(token,false);}catch(Exception|LinkageError|OutOfMemoryError ignored){}
+    try{if(active(token))inspect(token,null);}catch(Exception|LinkageError|OutOfMemoryError ignored){}
    },state?160:360,TimeUnit.MILLISECONDS);
   }catch(RuntimeException ignored){}
  }
@@ -172,69 +194,86 @@ public final class PayAssist extends AccessibilityService {
   try{
    if(!matches(root,token))return null;
    Rect rect=new Rect();root.getBoundsInScreen(rect);
-   Result explicit=Result.NONE;
+   Result explicit=Result.NONE;boolean titled=false;
    AccessibilityWindowInfo win=root.getWindow();
    if(win!=null)try{
     if(!win.isActive()||win.getType()!=AccessibilityWindowInfo.TYPE_APPLICATION)return null;
     CharSequence label=win.getTitle();
-    explicit=heading(label);
+    titled=label!=null&&label.length()>0;explicit=heading(label);
    }finally{win.recycle();}
    Result kind=combine(explicit,announced);
-   if(kind==Result.BLOCKED||kind==Result.TRANSFER&&!PayReview.transfers(Store.get(this)))return null;
+   if(kind==Result.BLOCKED||kind==Result.TRANSFER&&!PayReview.transfers(Store.get(this))){
+    if(active(token))page=null;
+    return null;
+   }
    if(kind==Result.NONE&&!paymentContainer())return null;
-   if(explicit==Result.NONE&&!title(root,rect,0,new int[]{64})&&!(announced!=Result.NONE&&resultClass(activity)))return null;
+   if(explicit==Result.NONE&&!title(root,rect,0,new int[]{64})&&!(announced!=Result.NONE&&resultClass(activity))){
+    // WebViews often reuse both the activity and the window ID. A visible,
+    // titled non-result page ends this visit; a missing root during layout
+    // by itself does not.
+    if(titled&&root.isVisibleToUser()&&!rect.isEmpty()&&active(token))page=null;
+    return null;
+   }
    List<String> lines=new ArrayList<>();
    if(!collect(root,lines,0,new int[]{200}))return null;
    String[] parsed=parseResult(channel(pkg),lines,kind,transferResult(activity));
    return PagePayParser.transfer(parsed)&&!PayReview.transfers(Store.get(this))?null:parsed;
   }finally{root.recycle();}
  }
+ Page pageFor(String ch,boolean transfer,long amount,String name,String txn){
+  if(page==null||!page.matches(visit,ch,transfer,amount,name,txn))
+   page=new Page(visit,++nextPage,ch,transfer);
+  return page;
+ }
+ boolean current(long token,Page p){return active(token)&&p==page&&p.visit==visit;}
  void save(long token,String[] f)throws Exception{
   if(!active(token)||f==null||f[0].isEmpty())return;
   String ch=channel(pkg);
   if(ch==null||!active(token))return;
-  long tick=SystemClock.elapsedRealtime();
-  String reference=PagePayParser.reference(f);boolean transfer=PagePayParser.transfer(f);
-  if(savedChannel.equals(ch)&&savedTransfer==transfer&&savedAmount.equals(f[0])&&(savedMerchant.equals(f[1])||f[1].isEmpty())
-     &&(reference.isEmpty()||reference.equals(savedReference))
-     &&(savedSession==token||repeat(savedChannel,ch,tick-lastSavedAt)))return;
+  String name=PayReview.merchantKey(ch,f[1]),txn=PagePayParser.reference(f);
+  long amount=Store.cents(f[0]);
+  if(amount<=0)return;
+  Page p=pageFor(ch,PagePayParser.transfer(f),amount,name,txn);
+  if(p.cents>0&&(name.isEmpty()||!p.merchant.isEmpty())&&(txn.isEmpty()||!p.reference.isEmpty()))return;
+  if(!current(token,p))return;
   long now=System.currentTimeMillis();
-  PayReview.accept(Store.get(this),true,UUID.randomUUID().toString(),ch,now,now,f);
-  savedSession=token;savedAmount=f[0];savedMerchant=f[1];savedChannel=ch;lastSavedAt=tick;
-  savedReference=reference;savedTransfer=transfer;
+  PayReview.accept(Store.get(this),true,p.id,ch,now,now,f);
+  // After the first send, compare only against data PayReview actually saw.
+  if(p.cents==0||!name.isEmpty())p.merchant=name;
+  if(p.cents==0||!txn.isEmpty())p.reference=txn;
+  p.cents=amount;
  }
- void inspect(long token,boolean retry)throws Exception{inspect(token,retry,false);}
- void inspect(long token,boolean retry,boolean expectedTransfer)throws Exception{
+ void inspect(long token,Page retry)throws Exception{
   long now=SystemClock.elapsedRealtime();
-  if(!retry&&lastScan>0&&now-lastScan<300){
+  if(retry==null&&lastScan>0&&now-lastScan<300){
    worker.schedule(()->{
-    try{if(active(token))inspect(token,false);}catch(Exception|LinkageError|OutOfMemoryError ignored){}
+    try{if(active(token))inspect(token,null);}catch(Exception|LinkageError|OutOfMemoryError ignored){}
    },300-(now-lastScan),TimeUnit.MILLISECONDS);
    return;
   }
   lastScan=now;
   String[] f=read(token);
-  if(!active(token))return;
-  if(f==null){if(absentSince<0)absentSince=now;return;}
-  if(retry&&expectedTransfer!=PagePayParser.transfer(f))return;
-  // Some WebViews reuse the window ID across consecutive purchases.
-  if(absentSince>=0&&now-absentSince>=1500){
-   savedSession=-1;shotSession=-1;
-  }
-  absentSince=-1;
+  if(!active(token)||f==null)return;
+  if(retry!=null&&(!current(token,retry)||retry.transfer!=PagePayParser.transfer(f)))return;
   if(!f[0].isEmpty()){save(token,f);return;}
-  if(Build.VERSION.SDK_INT<30||savedSession==token||shotSession==token)return;
-  if(!retry){
-   if(retrySession==token)return;
-   retrySession=token;
-   boolean wasTransfer=PagePayParser.transfer(f);
+  String ch=channel(pkg);
+  if(Build.VERSION.SDK_INT<30||ch==null)return;
+  String name=PayReview.merchantKey(ch,f[1]),txn=PagePayParser.reference(f);
+  Page p=pageFor(ch,PagePayParser.transfer(f),0,name,txn);
+  if(p.cents>0||shotSession==p.serial||p.retryToken==token)return;
+  // A WebView can expose its merchant/order before it renders the amount.
+  // Remember the fingerprints so an unrelated new order gets its own OCR slot.
+  if(!name.isEmpty())p.merchant=name;
+  if(!txn.isEmpty())p.reference=txn;
+  if(retry!=p||now-lastShot<3000){
+   p.retryToken=token;
    worker.schedule(()->{
-    retrySession=-1;
-    try{if(active(token))inspect(token,true,wasTransfer);}catch(Exception|LinkageError|OutOfMemoryError ignored){}
-   },400,TimeUnit.MILLISECONDS);
-  }else if(allowShot(token,shotSession,now,lastShot)&&safeDisplay(token)){
-   shotSession=token;lastShot=SystemClock.elapsedRealtime();
-   Capture.request(this,token,PagePayParser.transfer(f));
+    if(p.retryToken==token)p.retryToken=-1;
+    try{if(current(token,p))inspect(token,p);}catch(Exception|LinkageError|OutOfMemoryError ignored){}
+   },Math.max(400,3000-(now-lastShot)),TimeUnit.MILLISECONDS);
+  }else if(allowShot(p.serial,shotSession,now,lastShot)&&safeDisplay(token)){
+   shotSession=p.serial;lastShot=SystemClock.elapsedRealtime();
+   Capture.request(this,token,p);
   }
  }
  boolean safeDisplay(long token){
@@ -250,25 +289,26 @@ public final class PayAssist extends AccessibilityService {
  }
  // Keep API 30 classes out of the service loaded by older Android versions.
  static final class Capture {
-  static void request(PayAssist a,long token,boolean transfer){
+  static void request(PayAssist a,long token,Page page){
+   boolean transfer=page.transfer;
    TakeScreenshotCallback callback=new TakeScreenshotCallback(){
     public void onFailure(int code){}
     public void onSuccess(ScreenshotResult result){
      Bitmap soft=null;
      try{
       try(android.hardware.HardwareBuffer buffer=result.getHardwareBuffer()){
-       if(!a.safeDisplay(token))return;
+       if(!a.current(token,page)||!a.safeDisplay(token))return;
        String[] current=a.read(token);
-       if(current==null||transfer!=PagePayParser.transfer(current))return;
+       if(current==null||!a.current(token,page)||transfer!=PagePayParser.transfer(current))return;
        if(!current[0].isEmpty()){a.save(token,current);return;}
        Bitmap hw=Bitmap.wrapHardwareBuffer(buffer,result.getColorSpace());
        if(hw==null)return;
        try{soft=hw.copy(Bitmap.Config.ARGB_8888,false);}finally{hw.recycle();}
       }
-      if(soft==null||!a.active(token))return;
+      if(soft==null||!a.current(token,page))return;
       String text=Ocr.recognize(a,soft);
       String[] f=parseResult(channel(a.pkg),Arrays.asList(text.split("[\\r\\n]+")),transfer?Result.TRANSFER:Result.PAYMENT,transferResult(a.activity));
-      if(a.active(token)&&f!=null&&!f[0].isEmpty())a.save(token,f);
+      if(a.current(token,page)&&f!=null&&!f[0].isEmpty())a.save(token,f);
      }catch(Exception|LinkageError|OutOfMemoryError ignored){}
      finally{if(soft!=null)soft.recycle();}
     }

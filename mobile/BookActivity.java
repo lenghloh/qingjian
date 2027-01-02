@@ -127,6 +127,10 @@ abstract class BookActivity extends Screen{
   control.setContentDescription(control.getText()+"支付通知识别");
   header.addView(control);automatic.addView(header);
   if(supportsScanReview())PayReview.settings(m(),automatic);
+  else{
+   long pending=PayReview.count(db);
+   if(pending>0){fullDivider(automatic);settingsRowBadge(automatic,"待确认付款",pending+" 笔",true,v->PayReview.list(m()));}
+  }
 
   LinearLayout data=group("账单与同步");
   long cents=db.prefs.getLong(Budget.KEY,0);

@@ -54,48 +54,68 @@ public final class PayReview extends BroadcastReceiver {
   sql.execSQL("UPDATE pay_match SET pc=? WHERE id=? AND stamp>=?",new Object[]{pc,id,System.currentTimeMillis()-WINDOW});
  }
  static String merchantKey(String channel,String name){
-  if(name.isEmpty()||name.equals(channel))return "";
+  if(name==null||name.isEmpty()||name.equals(channel)||"未标明商户".equals(name))return "";
   return PagePayParser.fingerprint(PagePayParser.clean(name).toLowerCase(Locale.ROOT));
  }
  static boolean unknown(String cat){return cat.isEmpty()||"待分类".equals(cat);}
  static class Match {
   String key,source,merchant;
-  long pc;
+  long pc,at;
   JSONObject data;
-  boolean pending,fillAmount,unclassified;
+  boolean pending,fillAmount,unclassified,certain,sameReference,amountConflict;
   int rank;
+  String comparison(){
+   String time=data==null?"":data.optString("time");
+   if(time.isEmpty())time=new SimpleDateFormat("HH:mm:ss",Locale.US).format(new Date(at));
+   return source.isEmpty()?time:source+" · "+time;
+  }
  }
  static Match find(Store db,SQLiteDatabase sql,String ch,String merchant,String txn,long cents,boolean transfer,long now)throws Exception{
-  // A still-local automatic entry is represented by its receipt once. Editing
-  // that entry later must not reopen the original 60-second window.
-  String query="SELECT r.id,r.source,r.cents,r.data,m.merchant,m.txn,m.transfer,m.pc,m.unclassified,1 FROM pay_review r"+
-    " LEFT JOIN pay_match m ON r.id=m.id WHERE r.at BETWEEN ? AND ?"+
-    " UNION ALL SELECT id,'',0,data,NULL,NULL,NULL,NULL,NULL,0 FROM entries WHERE stamp BETWEEN ? AND ? AND "+Store.LOCAL_ROWS+
+  return find(db,sql,ch,merchant,txn,cents,transfer,now,"");
+ }
+ static Match find(Store db,SQLiteDatabase sql,String ch,String merchant,String txn,long cents,boolean transfer,long now,String event)throws Exception{
+  // Only the same event or a matching payment reference proves a replay.
+  // A new observation must never update a merely similar transaction.
+  String query="SELECT r.id,r.source,r.cents,r.data,m.merchant,m.txn,m.transfer,m.pc,m.unclassified,1,r.at FROM pay_review r"+
+    " LEFT JOIN pay_match m ON r.id=m.id WHERE r.at BETWEEN ? AND ? OR r.id=?"+
+    " UNION ALL SELECT id,'',0,data,NULL,NULL,NULL,NULL,NULL,0,stamp FROM entries WHERE stamp BETWEEN ? AND ? AND "+Store.LOCAL_ROWS+
     " AND NOT EXISTS(SELECT 1 FROM pay_review r WHERE r.id=entries.id)";
   String lo=""+(now-WINDOW),hi=""+(now+WINDOW);
   Match best=null;
-  try(Cursor c=sql.rawQuery(query,new String[]{lo,hi,lo,hi})){
+  try(Cursor c=sql.rawQuery(query,new String[]{txn.isEmpty()?lo:""+(now-RETENTION),hi,event,lo,hi})){
    while(c.moveToNext()){
     boolean receipt=c.getInt(9)!=0;
     String key=c.getString(0),reference=c.isNull(5)?"":c.getString(5);
-    long pc=c.getLong(7);
-    JSONObject old=c.isNull(3)?(pc>0?db.mirrorRow(pc):db.local(key)):new JSONObject(c.getString(3));
-    String source=receipt?c.getString(1):old.optString("channel");
-    long prior=receipt?c.getLong(2):old.optLong("cents");
+    long at=c.getLong(10),pc=c.getLong(7);
+    boolean sameEvent=receipt&&key.equals(event);
+    boolean sameRef=!txn.isEmpty()&&PagePayParser.sameReference(txn,reference);
+    if(!sameEvent&&!sameRef&&at<now-WINDOW)continue;
+    JSONObject old;
+    try{old=c.isNull(3)?(pc>0?db.mirrorRow(pc):db.local(key)):new JSONObject(c.getString(3));}
+    catch(JSONException malformed){continue;}
+    if(!receipt&&(old==null||!"支出".equals(old.optString("type","支出"))))continue;
     if(transfer!=(c.isNull(6)?old!=null&&old.optBoolean("personalTransfer"):c.getInt(6)!=0))continue;
-    if(!receipt&&!"支出".equals(old.optString("type","支出")))continue;
-    boolean same=ch.equals(source),both=!txn.isEmpty()&&!reference.isEmpty();
-    if(both&&!txn.equals(reference))continue;
+    String source=receipt?c.getString(1):old.optString("channel");
+    long prior=receipt?c.getLong(2):old.optLong("cents",Store.cents(old.optString("amount")));
+    boolean same=ch.equals(source),pending=receipt&&!c.isNull(3);
     String priorName=c.isNull(4)?old==null?"":merchantKey(source,old.optString("merchant")):c.getString(4);
-    boolean matchName=!merchant.isEmpty()&&merchant.equals(priorName);
-    if(!both&&!matchName&&(!same||!merchant.isEmpty()&&!priorName.isEmpty()))continue;
-    boolean fillAmount=same&&receipt&&prior==0&&cents>0;
-    if(prior!=cents&&!fillAmount&&!(same&&cents==0))continue;
-    int rank=both?4:matchName&&same?3:matchName?2:1;
-    if(best!=null&&best.rank>=rank)continue;
-    best=new Match();best.key=key;best.rank=rank;best.source=source;best.pc=pc;
-    best.merchant=priorName;best.pending=receipt&&!c.isNull(3);best.data=old;
-    best.fillAmount=fillAmount;best.unclassified=c.getInt(8)!=0;
+    boolean namesKnown=!merchant.isEmpty()&&!priorName.isEmpty(),matchName=namesKnown&&merchant.equals(priorName);
+    boolean fillAmount=pending&&prior==0&&cents>0&&(same||sameRef);
+    if(!sameEvent&&!sameRef){
+     // Different identifiers are conclusive only within the same provider and
+     // namespace. A bank serial and a wallet order often describe one payment.
+     if(same&&PagePayParser.distinctReferences(txn,reference))continue;
+     if(namesKnown&&!matchName)continue;
+     if(prior!=cents&&!fillAmount)continue;
+    }
+    boolean certain=sameEvent||sameRef&&(prior==cents||fillAmount||cents==0);
+    // Completing a draft without an amount never books money automatically.
+    int rank=sameEvent?6:certain?5:sameRef?4:fillAmount?0:matchName&&same?3:matchName?2:1;
+    if(best!=null&&(best.rank>rank||best.rank==rank&&best.at>=at))continue;
+    best=new Match();best.key=key;best.rank=rank;best.source=source;best.pc=pc;best.at=at;
+    best.sameReference=sameRef;best.amountConflict=sameRef&&prior!=cents&&prior>0&&cents>0;
+    best.merchant=priorName;best.pending=pending;best.data=old;
+    best.fillAmount=fillAmount;best.certain=certain||fillAmount;best.unclassified=c.getInt(8)!=0;
    }
   }
   return best;
@@ -112,21 +132,29 @@ public final class PayReview extends BroadcastReceiver {
   String merchant=f[1]==null||f[1].trim().isEmpty()?ch:f[1].trim();
   String category=db.recognizedCategory(f[2],false);
   SQLiteDatabase sql=table(db);
-  JSONObject data=null;boolean merged=false,pending=review;
+  JSONObject data=null;boolean merged=false,pending=review,reconciled=false;
   sql.beginTransaction();
   try{
    receiptTable(sql);
    String[] expiry={""+(now-RETENTION)};
    sql.delete("pay_review","data IS NULL AND at<?",expiry);
    sql.delete("pay_match","stamp<?",expiry);
-   if(DatabaseUtils.longForQuery(sql,"SELECT EXISTS(SELECT 1 FROM entries WHERE id=?) OR EXISTS(SELECT 1 FROM pay_review WHERE id=?) OR EXISTS(SELECT 1 FROM pay_match WHERE id=?)",new String[]{id,id,id})!=0){
-    sql.setTransactionSuccessful();return;
-   }
-   // Delivery time controls the live window, not the time printed in the message.
+   boolean seen=DatabaseUtils.longForQuery(sql,"SELECT EXISTS(SELECT 1 FROM entries WHERE id=?) OR EXISTS(SELECT 1 FROM pay_review WHERE id=?) OR EXISTS(SELECT 1 FROM pay_match WHERE id=?)",new String[]{id,id,id})!=0;
+   if(seen&&!page){sql.setTransactionSuccessful();return;}
+   // Use receipt time for matching. A delayed notification keeps its payment time.
    if(!page&&posted>0&&posted<now-WINDOW)time=Math.min(time,posted);
    String payee=merchantKey(ch,merchant),txn=PagePayParser.reference(f);
-   Match prior=find(db,sql,ch,payee,txn,cents,transfer,now);
-   if(prior!=null){
+   Match prior=find(db,sql,ch,payee,txn,cents,transfer,now,id);
+   if(seen&&(prior==null||!id.equals(prior.key))){sql.setTransactionSuccessful();return;}
+   if(seen&&prior!=null&&prior.pending&&prior.data.has("similarPayment")&&!txn.isEmpty()&&!prior.sameReference){
+    // A single page can paint the transaction number after its amount. Only
+    // retire an untouched suggestion when positive evidence has arrived.
+    Match proof=find(db,sql,ch,payee,txn,cents,transfer,now);
+    reconciled=proof!=null&&!id.equals(proof.key)&&proof.sameReference&&proof.certain&&!proof.fillAmount;
+   }
+   if(reconciled){
+    sql.delete("pay_review","id=? AND data IS NOT NULL",new String[]{id});
+   }else if(prior!=null&&prior.certain){
     // A repeat may itself be replayed by the OS after the match window closes.
     sql.execSQL("INSERT OR IGNORE INTO pay_match(id,stamp) VALUES(?,?)",new Object[]{id,now});
     sql.execSQL("UPDATE pay_match SET merchant=CASE WHEN merchant='' THEN ? ELSE merchant END,txn=CASE WHEN txn='' THEN ? ELSE txn END WHERE id=?",
@@ -159,14 +187,22 @@ public final class PayReview extends BroadcastReceiver {
       .put("time",new SimpleDateFormat("HH:mm:ss",Locale.US).format(when)).put("type","支出")
       .put("merchant",merchant).put("category",category).put("note","").put("project",Topics.activeFor(db,day)).put("amount",f[0]).put("cents",cents);
     if(transfer)data.put("personalTransfer",true);
-    if(!review)sql.execSQL("INSERT INTO entries(id,stamp,data,state,day) VALUES(?,?,?,?,?)",new Object[]{id,now,data.toString(),"本机",data.optString("date")});
-    sql.execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{id,now,ch,cents,review?data.toString():null});
+    if(prior!=null){
+     // A weak match is a separate draft with its own ref. Never mutate the
+     // original, enqueue a sync, or count it before a person decides.
+     data.put("similarPayment",prior.comparison());
+     if(prior.amountConflict)data.put("amountConflict",true);
+     pending=true;
+    }
+    if(!pending)sql.execSQL("INSERT INTO entries(id,stamp,data,state,day) VALUES(?,?,?,?,?)",new Object[]{id,now,data.toString(),"本机",data.optString("date")});
+    sql.execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{id,now,ch,cents,pending?data.toString():null});
     sql.execSQL("INSERT INTO pay_match(id,stamp,merchant,txn,transfer,unclassified) VALUES(?,?,?,?,?,?)",
       new Object[]{id,now,payee,txn,transfer?1:0,unknown(category)?1:0});
    }
    sql.setTransactionSuccessful();
   }finally{sql.endTransaction();}
   changed(db);
+  if(reconciled){manager(db).cancel(id,502);return;}
   if(pending){
    try{if(manager(db).areNotificationsEnabled())notifyDraft(db,id,data);}catch(RuntimeException ignored){}
   }else{
@@ -195,10 +231,14 @@ public final class PayReview extends BroadcastReceiver {
  }
  static void notifyDraft(Store db,String id,JSONObject d){
   PendingIntent edit=action(db,id,EDIT);
-  Notification.Builder b=notice(db).setContentTitle(d.optString("channel")+" · 要记这笔吗？")
+  boolean similar=d.has("similarPayment");
+  Notification.Builder b=notice(db).setContentTitle(d.optString("channel")+(similar?" · 疑似重复，请核对":" · 要记这笔吗？"))
    .setContentText(summary(d)).setContentIntent(edit);
-  if(d.optLong("cents")>0)b.addAction(0,"确认记账",action(db,id,"save"));
-  b.addAction(0,"修改",edit).addAction(0,"忽略",action(db,id,"skip"));
+  if(similar)b.addAction(0,"去核对",edit);
+  else{
+   if(d.optLong("cents")>0)b.addAction(0,"确认记账",action(db,id,"save"));
+   b.addAction(0,"修改",edit).addAction(0,"忽略",action(db,id,"skip"));
+  }
   manager(db).notify(id,502,b.build());
  }
  static synchronized boolean finish(Store db,String id,JSONObject edited,boolean skip){
@@ -210,6 +250,7 @@ public final class PayReview extends BroadcastReceiver {
    if(!skip){
     if(edited!=null)d=edited;
     if(d.optLong("cents")<=0)return false;
+    d.remove("similarPayment");d.remove("amountConflict");
     sql.execSQL("INSERT OR IGNORE INTO entries(id,stamp,data,state,day) VALUES(?,?,?,?,?)",
      new Object[]{id,System.currentTimeMillis(),d.toString(),"本机",d.optString("date")});
    }
@@ -243,7 +284,7 @@ public final class PayReview extends BroadcastReceiver {
     a.say(saved?"已记账":"这笔已处理");a.draw();
     if(saved)a.autoSend();
    }catch(Exception bad){a.say("未能保存，请在待确认中重试");}
-  },"确认记账");
+  },d.has("similarPayment")?"另记一笔":"确认记账");
   if(dlg!=null)dlg.setOnDismissListener(dialog->{
    openDialogs=Math.max(0,openDialogs-1);
    if(!a.isDestroyed()&&a.db.visible&&a.addStep==0&&!a.selecting&&!a.busy&&openDialogs==0)a.draw();
@@ -251,7 +292,7 @@ public final class PayReview extends BroadcastReceiver {
  }
  static void loadPending(Store db,List<String> ids,Map<String,JSONObject> items){
   ids.clear();items.clear();
-  try(Cursor c=table(db).rawQuery("SELECT id,data FROM pay_review WHERE data IS NOT NULL ORDER BY at DESC",null)){
+  try(Cursor c=table(db).rawQuery("SELECT id,data FROM pay_review WHERE data IS NOT NULL ORDER BY at DESC,rowid DESC",null)){
    while(c.moveToNext())try{
     String key=c.getString(0);
     items.put(key,new JSONObject(c.getString(1)));ids.add(key);
@@ -314,21 +355,31 @@ public final class PayReview extends BroadcastReceiver {
     String id=ids.get(n);JSONObject item=getItem(n);
     LinearLayout card=a.layout(false);
     card.setPadding(a.dp(12),a.dp(14),a.dp(12),a.dp(12));card.setBackground(a.cardBg(16));
+    boolean similar=item.has("similarPayment");
+    if(similar){
+     card.addView(a.label(item.optBoolean("amountConflict")?"单号相同，金额不同 · 请核对":"疑似重复 · 60 秒内有同额记录",13,SPENT_TEXT,true));
+     a.space(card,5);
+    }
     card.addView(a.num(a.label(summary(item),16,INK,true)));
     a.space(card,5);
     card.addView(a.num(a.label(item.optString("date")+" "+item.optString("time")+" · "+item.optString("channel")+(item.optBoolean("personalTransfer")?" · 个人转账":""),12,SUB,false)));
+    if(similar){
+     a.space(card,5);
+     card.addView(a.num(a.label("对照记录 · "+item.optString("similarPayment"),12,SUB,true)));
+     card.addView(a.label("同一笔请忽略，确实又付了一次再另记。",12,SUB,false));
+    }
     LinearLayout actions=a.layout(true);a.space(card,12);card.addView(actions);
-    TextView ignore=a.amountLabel("忽略",14,SUB),modify=a.amountLabel("修改",14,GREEN);
+    TextView ignore=a.amountLabel(similar?"重复，忽略":"忽略",14,SUB),modify=a.amountLabel("修改",14,GREEN);
     ignore.setBackground(a.pressFillBg(SUBTLE,0x180d6b5d,14));
     modify.setBackground(a.ripple(a.strokeBox(WHITE,LINE,1,14),0x180d6b5d,14));
     ignore.setOnClickListener(v->resolve(id,true));
     modify.setOnClickListener(v->{panel.dialog.dismiss();edit(a,id);});
     for(TextView button:new TextView[]{ignore,modify}){
      button.setGravity(Gravity.CENTER);a.pressable(button);
-     actions.addView(button,new LinearLayout.LayoutParams(0,a.dp(42),1));a.space(actions,6);
+     actions.addView(button,new LinearLayout.LayoutParams(0,a.dp(42),similar&&button==ignore?1.65f:1));a.space(actions,6);
     }
     boolean valid=item.optLong("cents")>0&&!resolving.contains(id);
-    TextView save=a.amountLabel("确认记账",14,valid?WHITE:MUTED);
+    TextView save=a.amountLabel(similar?"另记一笔":"确认记账",14,valid?WHITE:MUTED);
     save.setGravity(Gravity.CENTER);save.setBackground(a.pressFillBg(valid?GREEN:SUBTLE,0x30ffffff,14));
     save.setOnClickListener(v->resolve(id,false));save.setEnabled(valid);a.pressable(save);
     actions.addView(save,new LinearLayout.LayoutParams(0,a.dp(42),1.55f));
@@ -368,7 +419,7 @@ public final class PayReview extends BroadcastReceiver {
    a.pressable(t);modes.addView(t,new LinearLayout.LayoutParams(0,a.dp(42),1));
   }
   LinearLayout.LayoutParams lp=a.size(-1,-2);lp.setMargins(a.pad,0,a.pad,0);card.addView(modes,lp);
-  String hint="支付页仅在支付成功页本地识别，不读取聊天与输入内容。通知可补充免密扣款和自动续费。"+(on?"请在明细页核对后入账。":"有金额时直接记入账本。");
+  String hint="支付页仅在支付成功页本地识别，不读取聊天与输入内容。通知可补充免密扣款和自动续费。"+(on?"请在明细页核对后入账。":"疑似重复的付款仍需核对。");
   TextView desc=a.label(hint,12,MUTED,false);desc.setPadding(a.pad,a.dp(9),a.pad,a.dp(14));desc.setLineSpacing(a.dp(3),1);
   card.addView(desc);
   a.fullDivider(card);

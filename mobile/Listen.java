@@ -33,7 +33,7 @@ public class Listen extends NotificationListenerService{
   String body=n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT,n.extras.getCharSequence(Notification.EXTRA_TEXT,"")).toString();
   if(body.length()>600)return;
   long t=sb.getPostTime();
-  String id=UUID.nameUUIDFromBytes((sb.getKey()+"/"+t).getBytes(StandardCharsets.UTF_8)).toString();
+  String notification=sb.getKey()+"/"+t;
   try{worker.execute(()->{
    try{
     if(!db.prefs.getBoolean("active",false))return;
@@ -45,6 +45,11 @@ public class Listen extends NotificationListenerService{
      f=new String[]{"","","待分类"};
     if(f==null)return;
     db.measure();
+    // Providers sometimes reuse a notification slot. Different order numbers
+    // must reach reconciliation even if the OS gives both the same post time.
+    String ref=PagePayParser.reference(f);
+    String event=ref.isEmpty()?notification:notification+"/"+ref;
+    String id=UUID.nameUUIDFromBytes(event.getBytes(StandardCharsets.UTF_8)).toString();
     PayReview.accept(db,false,id,channel,t,Journal.notificationTime(body,t),f);
    }catch(Exception ignored){/* Notification parsing never changes the computer sync status. */}
   });}catch(RejectedExecutionException stopped){/* Service has already disconnected. */}

@@ -218,7 +218,12 @@ public class Main extends BookActivity{
   super.onResume();
   if(PayReview.EDIT.equals(getIntent().getAction())&&getIntent().getData()!=null){
    String key=getIntent().getData().getLastPathSegment();getIntent().setAction(Intent.ACTION_MAIN).setData(null);
-   if(key!=null&&key.matches("[a-f0-9-]{36}"))PayReview.edit(this,key);return;
+   if(key!=null&&key.matches("[a-f0-9-]{36}")){
+    JSONObject item=PayReview.get(db,key);
+    if(item!=null&&item.has("similarPayment"))PayReview.list(this);
+    else PayReview.edit(this,key);
+   }
+   return;
   }
   if(getIntent().getBooleanExtra("ghInstall",false)){
    getIntent().removeExtra("ghInstall");ReleaseUpdates.install(this);return;

@@ -11,20 +11,34 @@ final class PagePayParser {
  static final Pattern BAD=Pattern.compile("聊天|输入消息|已收钱|已收款|成功收款|收钱成功|确认收钱|领取转账|对方向你|向你转账|转入|收到转账|待你收款|立即转账|确认转账|发起转账|请输入|输入金额|确认收款按钮|重新转账|再转一笔确认|消息记录|发消息|发送消息|按住说话|群聊|输入密码|支付密码|验证码|待付|待支付|未支付|未付款|等待支付|确认付款|确认支付|立即支付|支付中|失败|交易关闭|已关闭|取消支付|退款|退回|撤销|红包(?!抵扣)|收款码|付款码|收款成功|账单列表|账单明细|交易记录|交易列表|支付记录|本月支出|本月收入|美元|港币|日元|欧元|韩元");
  static final Pattern NOISE=Pattern.compile("优惠|立减|满减|积分|余额|额度|原价|抵扣|折扣|广告|返现|补贴|折后省|已省|折抵|领取|奖励|红包|推荐|限时|福利|可用|送你|最高|代金券|到账|赚取|订单金额");
  static final Pattern NUMBER_LABEL=Pattern.compile("取餐[号码]|排队[号码]|尾号|订单[号码]|单号|交易号|流水号|编号|卡号|桌号");
- static final Pattern REFERENCE=Pattern.compile("(?:交易单号|交易号|商户订单号|订单编号|订单号|付款单号|流水号)\\s*[：:]?\\s*([a-zA-Z0-9_-]{6,80})(?![a-zA-Z0-9_-])");
- // A stable payment identifier is stronger evidence than a notification ID or
- // random page event. Never copy the original number into a bill or a receipt.
+ static final Pattern REFERENCE=Pattern.compile("(交易单号|交易号|商户订单号|订单编号|订单号|付款单号|流水号)\\s*[：:]?\\s*([a-zA-Z0-9_-]{6,80})(?![a-zA-Z0-9_*…•●·-]|\\.\\.)");
+ // Keep the kind of reference, never the original order number.
  static String fingerprint(String value){
   return UUID.nameUUIDFromBytes(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
  }
  static String[] identify(String[] fields,String text){
   Matcher m=REFERENCE.matcher(text);
   if(!m.find())return fields;
+  String label=m.group(1),number=m.group(2);
+  if(number.matches("(?i).*(?:x{3,}|_{3,}|-{3,}).*"))return fields;
+  String kind=label.startsWith("交易")?"trade":label.startsWith("订单")?"order":
+    label.startsWith("商户")?"merchant":label.startsWith("流水")?"serial":"payment";
   String[] result=Arrays.copyOf(fields,5);
   if(result[3]==null)result[3]="";
-  result[4]=fingerprint(m.group(1));return result;
+  result[4]=kind+":"+fingerprint(number);return result;
  }
  static String reference(String[] fields){return fields.length>4&&fields[4]!=null?fields[4]:"";}
+ static boolean sameReference(String a,String b){
+  if(a.isEmpty()||b.isEmpty())return false;
+  // Existing 1.3.52 receipts have an unprefixed fingerprint.
+  if(a.indexOf(':')<0||b.indexOf(':')<0)return a.substring(a.indexOf(':')+1).equals(b.substring(b.indexOf(':')+1));
+  return a.equals(b);
+ }
+ static boolean distinctReferences(String a,String b){
+  if(a.isEmpty()||b.isEmpty()||a.equals(b))return false;
+  int p=a.indexOf(':'),q=b.indexOf(':');
+  return p==q&&(p<0||a.regionMatches(0,b,0,p));
+ }
  static final Pattern MONEY=Pattern.compile("^(?:"+SUCCESS+"|"+PAID+")?[：:]?(?:人民币)?([¥￥]?)([0-9]{1,8}(?:\\.[0-9]{1,2})?)(元?)$");
  static String clean(String v){return v==null?"":v.replaceAll("[\\s　]+","");}
  static final String TRANSFER="(?:转账成功|已转出|待对方收款|已转账|转账完成|转账已提交)";

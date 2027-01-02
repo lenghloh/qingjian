@@ -1249,7 +1249,7 @@ abstract class Screen extends Activity{
    if(query.isEmpty()&&!selecting&&!active.isEmpty()){
     col.addView(chip("今日自动归入："+active+" · 结束",v->{Topics.activate(db,"");draw();}));space(col,6);
    }
-   if(query.isEmpty()&&!selecting&&m().supportsScanReview()){
+   if(query.isEmpty()&&!selecting){
     long n=PayReview.count(db);
     if(n>0){
      TextView review=label("有 "+n+" 笔自动识别账单待确认 · 去核对 ›",13,GREEN,true);

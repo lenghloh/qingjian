@@ -546,8 +546,9 @@ public class OrderRegression {
   assertTrue(PayAssist.blocked("com.tencent.mm.ui.chatting.ChattingUI"));
   assertTrue(PayAssist.resultClass("WalletOrderInfoUI"));
   assertFalse(PayReview.enabled(s.db));
-  assertTrue(PayAssist.repeat("微信支付","微信支付",44999));
-  assertFalse(PayAssist.repeat("微信支付","微信支付",45000));
+  PayAssist.Page visit=new PayAssist.Page(1,1,"微信支付",false);
+  assertTrue(visit.matches(1,"微信支付",false,1200,"",""));
+  assertFalse(visit.matches(2,"微信支付",false,1200,"",""));
   assertFalse(PayAssist.allowShot(3,3,9000,1000));
   assertFalse(PayAssist.allowShot(4,3,3999,1000));
   assertTrue(PayAssist.allowShot(4,3,4000,1000));
@@ -590,7 +591,7 @@ public class OrderRegression {
   PayReview.accept(d,false,"ignore","微信支付",now,now,f);
   assertNull(d.local("ignore"));
   PayReview.accept(d,true,"direct","微信支付",now,now,f);
-  PayReview.accept(d,true,"repeat","微信支付",now,now,f);
+  PayReview.accept(d,true,"direct","微信支付",now,now,f); // Same page re-render, same event ID.
   assertEquals("餐饮",d.local("direct").getString("category"));
   assertEquals(1,d.count("SELECT count(*) FROM entries"));assertEquals(0,PayReview.count(d));
   d.add("empty",now,"银行",new String[]{"","","待分类"},false);assertNull(d.local("empty"));
@@ -604,7 +605,7 @@ public class OrderRegression {
   frames(300);assertNull(d.local("page"));tap(text(s.col,banner));frames(250);
   tap(text(sheetView(),"确认记账"));frames(250);
   assertNull(text(s.col,banner));assertNotNull(d.local("page"));
-  PayReview.accept(d,true,"repeat","支付宝",t,t,new String[]{"26","面馆","餐饮"});
+  PayReview.accept(d,true,"page","支付宝",t,t,new String[]{"26","面馆","餐饮"});
   assertEquals(0,PayReview.count(d));
  }
  @Test public void sourceOrder()throws Exception{
@@ -612,9 +613,9 @@ public class OrderRegression {
   for(boolean review:new boolean[]{false,true})for(boolean page:new boolean[]{true,false}){
    d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,review).putBoolean("active",true).apply();
    String key="k"+(++i),amount=""+(10+i);
-   PayReview.accept(d,page,key,"支付宝",t,t,new String[]{amount,"","待分类"});
-   PayReview.accept(d,!page,key+"2","支付宝",t,t,new String[]{amount,"面馆","餐饮"});
-   PayReview.accept(d,page,key+"3","微信支付",t,t,new String[]{amount,"面馆","餐饮"});
+   PayReview.accept(d,page,key,"支付宝",t,t,PagePayParser.identify(new String[]{amount,"","待分类"},"交易单号："+"600100"+i));
+   PayReview.accept(d,!page,key+"2","支付宝",t,t,PagePayParser.identify(new String[]{amount,"面馆","餐饮"},"交易单号："+"600100"+i));
+   PayReview.accept(d,page,key+"3","微信支付",t,t,PagePayParser.identify(new String[]{amount,"面馆","餐饮"},"交易单号："+"600100"+i));
    JSONObject item=review?PayReview.get(d,key):d.local(key);
    assertEquals("面馆",item.getString("merchant"));assertEquals("餐饮",item.getString("category"));
   }
@@ -636,7 +637,7 @@ public class OrderRegression {
  }
  @Test public void payConfirmOnce()throws Exception{
   Store d=s.db;long t=System.currentTimeMillis();d.prefs.edit().putBoolean("active",true).putBoolean("scanReview",true).apply();
-  String[] f=Parse.read("微信支付","付款成功 ¥12.30，商家：瑞幸咖啡");
+  String[] f=Parse.read("微信支付","付款成功 ¥12.30，商家：瑞幸咖啡，交易单号：60999123");
   PayReview.accept(d,false,"one","微信支付",t,t,f);PayReview.accept(d,false,"two","银行",t+100,t,f);
   assertNull(d.local("one"));assertNull(PayReview.get(d,"two"));
   assertEquals(1230,PayReview.get(d,"one").getLong("cents"));
@@ -1335,9 +1336,9 @@ public class OrderRegression {
  @Test public void keepTaggedPayment()throws Exception{
   Store d=s.db;long t=System.currentTimeMillis();
   d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,false).putBoolean("active",true).apply();
-  PayReview.accept(d,true,"pay","支付宝",t,t,new String[]{"26","","待分类"});
+  PayReview.accept(d,true,"pay","支付宝",t,t,PagePayParser.identify(new String[]{"26","","待分类"},"交易单号："+"61002522"));
   d.updateLocal("pay",d.local("pay").put("category","餐饮/午饭/面食").put("project","外拍 · 甲"));
-  PayReview.accept(d,false,"late","支付宝",t,t,new String[]{"26","面馆","餐饮"});
+  PayReview.accept(d,false,"late","支付宝",t,t,PagePayParser.identify(new String[]{"26","面馆","餐饮"},"交易单号："+"61002522"));
   assertEquals("面馆",d.local("pay").getString("merchant"));assertEquals("餐饮/午饭/面食",d.local("pay").getString("category"));
   assertEquals("外拍 · 甲",d.local("pay").getString("project"));assertEquals(1,s.load().count);
  }
@@ -2312,7 +2313,7 @@ public class OrderRegression {
   d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean("active",true).apply();
   for(boolean page:new boolean[]{true,false}){
    String key=page?"scan":"notice",ch=page?"微信支付":"银行卡";
-   String[] bill={page?"25":"26","面馆","餐饮"};
+   String[] bill=PagePayParser.identify(new String[]{page?"25":"26","面馆","餐饮"},"交易单号："+(page?"61800001":"61800002"));
    PayReview.accept(d,page,key,ch,t,t,bill);JSONObject row=d.local(key);assertNotNull(row);
    d.confirmLocal(key,page?27:28,row,row.toString());
    PayReview.accept(d,!page,key+"2",page?"银行卡":"微信支付",t,t,bill);
@@ -2325,19 +2326,19 @@ public class OrderRegression {
  @Test public void pay52ProtectEditedRowsAndDeletedReceipts()throws Exception{
   Store d=s.db;long t=System.currentTimeMillis();String c="微信支付";
   d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean("active",true).apply();
-  PayReview.accept(d,true,"before",c,t,t,new String[]{"24","","待分类"});
+  PayReview.accept(d,true,"before",c,t,t,PagePayParser.identify(new String[]{"24","","待分类"},"交易单号："+"61002400"));
   JSONObject row=d.local("before");d.confirmLocal("before",21,row,row.toString());
   d.editMirror(21,new JSONObject().put("category","其他").put("note","手动备注"),false);
-  PayReview.accept(d,false,"later",c,t,t,new String[]{"24","面馆","餐饮"});
+  PayReview.accept(d,false,"later",c,t,t,PagePayParser.identify(new String[]{"24","面馆","餐饮"},"交易单号："+"61002400"));
   assertEquals("面馆",d.mirrorRow(21).getString("merchant"));
   assertEquals("其他",d.mirrorRow(21).getString("category"));assertEquals("手动备注",d.mirrorRow(21).getString("note"));
   d.editMirror(21,null,true);
-  PayReview.accept(d,false,"after-delete","银行",t,t,new String[]{"24","面馆","餐饮"});
+  PayReview.accept(d,false,"after-delete","银行",t,t,PagePayParser.identify(new String[]{"24","面馆","餐饮"},"交易单号："+"61002400"));
   assertNull(d.local("after-delete"));assertNull(d.mirrorRow(21));
   d.prefs.edit().putBoolean(PayReview.REVIEW,true).apply();
-  PayReview.accept(d,true,"pending",c,t,t,new String[]{"32","面馆","餐饮"});
+  PayReview.accept(d,true,"pending",c,t,t,PagePayParser.identify(new String[]{"32","面馆","餐饮"},"交易单号："+"61003200"));
   assertTrue(PayReview.finish(d,"pending",null,true));
-  PayReview.accept(d,false,"late","银行卡",t,t,new String[]{"32","面馆","餐饮"});
+  PayReview.accept(d,false,"late","银行卡",t,t,PagePayParser.identify(new String[]{"32","面馆","餐饮"},"交易单号："+"61003200"));
   assertEquals(0,PayReview.count(d));
  }
  @Test public void pay52SeparatePurchases()throws Exception{
@@ -2391,7 +2392,7 @@ public class OrderRegression {
    String[] empty=pay52WebView(svc,"转账成功","小青");
    assertTrue(PagePayParser.transfer(empty));assertEquals("",empty[0]);
    String[] ocr=PayAssist.parseResult("微信支付",java.util.Arrays.asList("小青","￥25"),PayAssist.Result.TRANSFER,false);
-   assertTrue(PagePayParser.transfer(ocr));PayReview.accept(d,true,"memory","微信支付",t,t,ocr);
+   assertTrue(PagePayParser.transfer(ocr));PayReview.accept(d,true,"web","微信支付",t,t,ocr); // OCR and tree share a visit.
    assertEquals(1,PayReview.count(d));assertEquals(0,d.count("SELECT count(*) FROM entries"));
    for(String text:new String[]{"支付失败","收款成功","输入密码","聊天","交易列表"}){
     assertNull(pay52WebView(svc,text,"小青\n￥25"));
@@ -2428,13 +2429,15 @@ public class OrderRegression {
   sql.execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{"legacy",now,"微信支付",1200,legacy.toString()});
   d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,true).apply();
   PayReview.accept(d,true,"seen","微信支付",now,now,new String[]{"12","面馆","餐饮"});
-  assertEquals(1,PayReview.count(d));assertNotNull(PayReview.get(d,"legacy"));
+  assertEquals(2,PayReview.count(d));assertNotNull(PayReview.get(d,"legacy"));
+  assertTrue(PayReview.get(d,"seen").has("similarPayment"));
+  sql.execSQL("UPDATE pay_review SET at=? WHERE id='seen'",new Object[]{now});
   String who=PayReview.merchantKey("微信支付","面馆");
   assertNotNull(PayReview.find(d,sql,"微信支付",who,"",1200,false,now+60000));
   assertNull(PayReview.find(d,sql,"微信支付",who,"",1200,false,now+60001));
   // Rolling back to a reader with the old five-column schema still works.
   sql.execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{"second",now,"微信支付",1200,legacy.toString()});
-  assertEquals(2,d.count("SELECT count(*) FROM pay_review WHERE data IS NOT NULL"));
+  assertEquals(3,d.count("SELECT count(*) FROM pay_review WHERE data IS NOT NULL"));
   sql.execSQL("UPDATE pay_match SET stamp=?",new Object[]{now-700000});
   PayReview.accept(d,true,"new","微信支付",now,now,new String[]{"33","书店","学习科研"});
   assertEquals(0,d.count("SELECT count(*) FROM pay_match WHERE id='seen'"));
@@ -3196,5 +3199,231 @@ public class OrderRegression {
   cold.addStep=2;cold.addCat="餐饮";cold.addAmount="45";cold.draw();frames(120);
   cold.onNewIntent(new android.content.Intent(QuickWidget.OUT));
   assertNotNull(text(sheetView(),"当前账单还没保存"));
+ }
+ // 1.3.53: an independent event is not a replay just because it has the same amount.
+ Store pay53(boolean review){
+  Store d=s.db;
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean("active",true)
+   .putBoolean(PayReview.REVIEW,review).putBoolean("includeTransfers",true).apply();
+  return d;
+ }
+ static String[] bill53(String label,String number){
+  return PagePayParser.identify(new String[]{"25.00","面馆","餐饮"},label+"："+number);
+ }
+ @Test public void pay53SameShopSeparateEvents()throws Exception{
+  Store d=pay53(false);long t=System.currentTimeMillis();
+  for(boolean page:new boolean[]{true,false}){
+   String channel=page?"微信支付":"支付宝",k=page?"page53":"notice53";
+   String[] f={page?"22.00":"27.00","面馆","餐饮"};
+   PayReview.accept(d,page,k,channel,t,t,f);
+   PayReview.accept(d,page,k,channel,t,t,f);
+   PayReview.accept(d,page,k+"b",channel,t+12000,t+12000,f);
+   PayReview.accept(d,page,k+"b",channel,t+12000,t+12000,f);
+   assertNotNull(d.local(k));assertNull(d.local(k+"b"));assertEquals(1,PayReview.count(d));
+   JSONObject candidate=PayReview.get(d,k+"b");assertNotNull(candidate);
+   assertTrue(candidate.getString("similarPayment").contains(channel));
+   assertFalse(candidate.getString("ref").equals(d.local(k).getString("ref")));
+   assertTrue(PayReview.finish(d,k+"b",null,!page));assertFalse(PayReview.finish(d,k+"b",null,false));
+   if(page){assertNotNull(d.local(k+"b"));assertFalse(d.local(k+"b").has("similarPayment"));}
+   else assertNull(d.local(k+"b"));
+   PayReview.accept(d,page,k+"b",channel,t+12000,t+12000,f);
+   assertEquals(0,PayReview.count(d));
+  }
+  assertEquals(3,d.count("SELECT count(*) FROM entries"));assertEquals(7100,s.load().gross);
+ }
+ @Test public void pay53TransactionProofAndPartialNumbers()throws Exception{
+  Store d=pay53(false);long t=System.currentTimeMillis();
+  String[] first=bill53("交易单号","TX00000001"),other=bill53("交易号","TX00000002");
+  PayReview.accept(d,true,"a","微信支付",t,t,first);
+  PayReview.accept(d,false,"a2","微信支付",t+10,t,first);
+  PayReview.accept(d,true,"b","微信支付",t+30,t,other);
+  assertNotNull(d.local("b"));assertEquals(0,PayReview.count(d));
+  PayReview.accept(d,false,"plain","微信支付",t,t,new String[]{"25","面馆","餐饮"});
+  assertNotNull(PayReview.get(d,"plain"));
+  PayReview.accept(d,false,"different-bank-ref","银行",t,t,bill53("流水号","00000012"));
+  PayReview.accept(d,false,"different-kind","微信支付",t,t,bill53("商户订单号","12345678"));
+  assertEquals(3,PayReview.count(d));
+  PayReview.accept(d,true,"repeatBank","银行",t,t,bill53("流水号","00000012"));
+  assertEquals(3,PayReview.count(d));assertEquals(2,d.count("SELECT count(*) FROM entries"));
+  assertEquals("",PagePayParser.reference(bill53("交易单号","123456******")));
+  assertEquals("",PagePayParser.reference(bill53("交易单号","123456…")));
+ }
+ @Test public void pay53AmbiguityAcrossSyncAndRestart()throws Exception{
+  Store d=pay53(false);long t=System.currentTimeMillis();
+  String[] f={"21","超市","购物"};
+  PayReview.accept(d,true,"first","微信支付",t,t,f);
+  JSONObject original=d.local("first");d.confirmLocal("first",45,original,original.toString());
+  PayReview.accept(d,false,"maybe","银行卡",t+1000,t+1000,f);
+  assertEquals(1,PayReview.count(d));assertEquals(2100,s.load().gross);
+  d.close();assertNotNull(PayReview.get(d,"maybe"));
+  PayReview.accept(d,false,"maybe","银行卡",t+1000,t+1000,f);
+  assertEquals(1,PayReview.count(d));assertTrue(PayReview.finish(d,"maybe",null,false));
+  assertEquals(4200,s.load().gross);
+  JSONArray batch=Sync.prepare(d,new java.util.ArrayList<>(),new java.util.ArrayList<>());
+  assertEquals(1,batch.length());assertFalse(batch.getJSONObject(0).has("similarPayment"));
+  assertFalse(original.getString("ref").equals(batch.getJSONObject(0).getString("ref")));
+  assertEquals(2100,d.mirrorRow(45).getLong("cents"));
+ }
+ @Test public void pay53AmbiguousReviewDoesNotMutateFirst()throws Exception{
+  Store d=pay53(true);long t=System.currentTimeMillis();String ch="支付宝";
+  String[] f={"8.80","便利店","购物"};
+  PayReview.accept(d,false,"old",ch,t,t,f);
+  PayReview.accept(d,false,"new",ch,t+40,t+40,f);
+  assertEquals(2,PayReview.count(d));assertFalse(PayReview.get(d,"old").has("similarPayment"));
+  assertTrue(PayReview.get(d,"new").has("similarPayment"));
+  assertTrue(PayReview.finish(d,"old",null,true));
+  assertTrue(PayReview.finish(d,"new",null,false));
+  assertNull(d.local("old"));assertEquals(880,d.local("new").getLong("cents"));
+  PayReview.accept(d,true,"third",ch,t+50,t+50,f);
+  assertNotNull(PayReview.get(d,"third"));assertEquals(880,s.load().gross);
+ }
+ @Test public void pay53PendingUiAndIgnore()throws Exception{
+  Store d=pay53(false);long t=System.currentTimeMillis();
+  String[] f={"15","面馆","餐饮"};
+  PayReview.accept(d,true,"a","微信支付",t,t,f);
+  PayReview.accept(d,true,"b","微信支付",t,t,f);
+  s.home(0);frames(180);
+  tap(text(s.col,"有 1 笔自动识别账单待确认 · 去核对 ›"));frames(180);
+  ListView lv=find(sheetView(),ListView.class,null);
+  View card=lv.getAdapter().getView(0,null,lv);
+  assertNotNull(text(card,"疑似重复 · 60 秒内有同额记录"));
+  assertNotNull(text(card,"另记一笔"));assertNotNull(text(card,"修改"));
+  tap(text(card,"重复，忽略"));frames(160);
+  assertEquals(0,PayReview.count(d));assertEquals(1500,s.load().gross);
+  assertNull(d.local("b"));assertNotNull(d.local("a"));
+ }
+ @Test public void pay53SamePageCanImprovePayee()throws Exception{
+  Store d=pay53(false);long t=System.currentTimeMillis();
+  PayReview.accept(d,true,"p","微信支付",t,t,new String[]{"25","","待分类"});
+  PayReview.accept(d,true,"p","微信支付",t,t,bill53("交易单号","11111111"));
+  assertEquals("面馆",d.local("p").getString("merchant"));
+  PayReview.accept(d,false,"echo","微信支付",t,t,bill53("交易单号","11111111"));
+  assertEquals(1,d.count("SELECT count(*) FROM entries"));assertEquals(0,PayReview.count(d));
+  PayReview.accept(d,true,"later","微信支付",t+1000,t+1000,new String[]{"25","","待分类"});
+  assertNotNull(PayReview.get(d,"later"));
+  PayReview.accept(d,true,"later","微信支付",t+1000,t+1000,bill53("交易单号","22222222"));
+  assertEquals("面馆",PayReview.get(d,"later").getString("merchant"));
+  assertEquals(1,PayReview.count(d));assertEquals(2500,s.load().gross);
+ }
+ PayAssist pay53Service(){
+  s.db.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,false).apply();
+  return Robolectric.buildService(PayAssist.class).create().get();
+ }
+ @Test public void pay53NewWindowSameAmount()throws Exception{
+  PayAssist svc=pay53Service();
+  try{
+   String[] f=pay52WebView(svc,"支付成功","¥25.00\n商户：面馆");
+   long token=svc.generation;
+   svc.save(token,f);svc.save(token,f);
+   assertEquals(1,s.db.count("SELECT count(*) FROM entries"));assertEquals(0,PayReview.count(s.db));
+   svc.resetWindow();
+   String[] next=pay52WebView(svc,"支付成功","¥25.00\n商户：面馆");
+   svc.save(token,next);assertEquals(0,PayReview.count(s.db));
+   svc.save(svc.generation,next);svc.save(svc.generation,next);
+   assertEquals(1,s.db.count("SELECT count(*) FROM entries"));assertEquals(1,PayReview.count(s.db));
+  }finally{svc.onDestroy();}
+ }
+ @Test public void pay53SameWindowReentry()throws Exception{
+  PayAssist svc=pay53Service();
+  try{
+   String[] first=pay52WebView(svc,"支付成功","￥18\n商户名称：果茶店");
+   svc.save(svc.generation,first);
+   assertNull(svc.readRoot(svc.generation,null));
+   svc.save(svc.generation,PayAssist.parseResult("微信支付",java.util.Arrays.asList("¥18.00","果茶店"),PayAssist.Result.PAYMENT,false));
+   assertEquals(0,PayReview.count(s.db));
+   assertNull(pay52WebView(svc,"待付款","¥18\n果茶店"));
+   String[] second=pay52WebView(svc,"支付成功","￥18\n果茶店");
+   svc.save(svc.generation,second);svc.save(svc.generation,second);
+   assertEquals(1,s.db.count("SELECT count(*) FROM entries"));assertEquals(1,PayReview.count(s.db));
+  }finally{svc.onDestroy();}
+ }
+ @Test public void pay53SamePageEnrichmentAndNewMerchant()throws Exception{
+  PayAssist svc=pay53Service();
+  try{
+   svc.save(svc.generation,pay52WebView(svc,"支付成功","¥9.00"));
+   String[] details=pay52WebView(svc,"支付成功","¥9\n商户名称：星巴克\n交易单号：61002001");
+   svc.save(svc.generation,details);svc.save(svc.generation,details);
+   svc.save(svc.generation,pay52WebView(svc,"支付成功","￥9.00"));
+   assertEquals(1,s.db.count("SELECT count(*) FROM entries"));assertEquals(0,PayReview.count(s.db));
+   try(android.database.Cursor rows=s.db.getReadableDatabase().rawQuery("SELECT data FROM entries",null)){
+    assertTrue(rows.moveToFirst());assertEquals("星巴克",new JSONObject(rows.getString(0)).getString("merchant"));
+   }
+   svc.save(svc.generation,pay52WebView(svc,"支付成功","￥9.00\n商户名称：面馆"));
+   assertEquals(2,s.db.count("SELECT count(*) FROM entries"));assertEquals(0,PayReview.count(s.db));
+  }finally{svc.onDestroy();}
+ }
+ @Test public void pay53SeparateReferencesOnReusedWebView()throws Exception{
+  PayAssist svc=pay53Service();
+  try{
+   for(String ref:new String[]{"90000001","90000002"}){
+    String[] f=pay52WebView(svc,"支付成功","￥35.00\n商户名称：书店\n交易单号："+ref);
+    svc.save(svc.generation,f);svc.save(svc.generation,f);
+   }
+   assertEquals(2,s.db.count("SELECT count(*) FROM entries"));assertEquals(0,PayReview.count(s.db));
+   svc.save(svc.generation,pay52WebView(svc,"支付成功","¥12\n书店"));
+   assertNull(pay52WebView(svc,"确认付款","¥12"));
+   svc.save(svc.generation,pay52WebView(svc,"支付成功","¥12\n书店\n交易单号：90000003"));
+   assertEquals(3,s.db.count("SELECT count(*) FROM entries"));assertEquals(1,PayReview.count(s.db));
+  }finally{svc.onDestroy();}
+ }
+ @Test public void pay53SystemNotificationRepostAndNewOrder()throws Exception{
+  Store d=pay53(false);long t=System.currentTimeMillis();
+  Shadows.shadowOf(s.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
+  Listen listener=Robolectric.buildService(Listen.class).create().get();
+  try{
+   String pkg="com.eg.android.AlipayGphone";
+   for(String info:new String[]{"","","，交易单号：2301001201","，交易单号：2301001202"}){
+    Notification n=new Notification.Builder(s,"test").setContentTitle("支付宝").setContentText("支付成功 ¥"+(info.isEmpty()?"8.00":"16.00")+"，商户：面馆"+info).build();
+    long at=t+(info.isEmpty()?0:2000);
+    android.service.notification.StatusBarNotification post=new android.service.notification.StatusBarNotification(pkg,pkg,1,null,1000,1,0,n,android.os.Process.myUserHandle(),at);
+    listener.onNotificationPosted(post);listener.onNotificationPosted(post);
+    if(info.isEmpty())t+=1000;
+   }
+   listener.worker.submit(()->{}).get();
+   assertEquals(3,d.count("SELECT count(*) FROM entries"));assertEquals(1,PayReview.count(d));
+   assertEquals(4000,s.load().gross);
+   NotificationManager nm=s.getSystemService(NotificationManager.class);
+   for(android.service.notification.StatusBarNotification n:nm.getActiveNotifications())if(n.getId()==502){
+    assertTrue(n.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString().contains("疑似重复"));
+    assertEquals(1,n.getNotification().actions.length);
+    assertEquals("去核对",n.getNotification().actions[0].title.toString());
+    assertTrue(PayReview.finish(d,n.getTag(),null,true));assertEquals(0,PayReview.count(d));return;
+   }
+   fail("missing duplicate review notification");
+  }finally{listener.worker.shutdown();}
+ }
+ @Test public void pay53ConfirmCandidateOnceFromSheet()throws Exception{
+  Store d=pay53(false);long t=System.currentTimeMillis();
+  String[] f={"19","商店","购物"};
+  PayReview.accept(d,true,"old","微信支付",t,t,f);
+  PayReview.accept(d,false,"new","银行卡",t+1000,t+1000,f);
+  PayReview.list(s);frames(120);
+  ListView lv=find(sheetView(),ListView.class,null);
+  View card=lv.getAdapter().getView(0,null,lv);
+  TextView confirm=text(card,"另记一笔");
+  assertTrue(confirm.performClick());confirm.performClick();frames(160);
+  assertEquals(3800,s.load().gross);assertEquals(0,PayReview.count(d));
+  assertEquals(2,d.count("SELECT count(*) FROM entries"));
+  assertFalse(d.local("new").has("similarPayment"));
+ }
+ @Test public void pay53LateOrderSettlesUnconfirmedEcho()throws Exception{
+  Store d=pay53(false);long t=System.currentTimeMillis();
+  String[] identified=bill53("交易单号","TX00000051");
+  PayReview.accept(d,false,"n","微信支付",t,t,identified);
+  PayReview.accept(d,true,"p","微信支付",t,t,new String[]{"25","面馆","餐饮"});
+  assertEquals(1,PayReview.count(d));
+  PayReview.accept(d,true,"p","微信支付",t,t,identified);
+  assertEquals(0,PayReview.count(d));assertFalse(PayReview.finish(d,"p",null,false));
+  assertEquals(2500,s.load().gross);assertNull(d.local("p"));
+ }
+ @Test public void pay53KnownReceiptOutlivesWeakWindow()throws Exception{
+  Store d=pay53(false);long t=System.currentTimeMillis();
+  String[] f=bill53("交易单号","TX00000003");
+  PayReview.accept(d,true,"a","微信支付",t,t,f);
+  d.getWritableDatabase().execSQL("UPDATE pay_review SET at=? WHERE id='a'",new Object[]{t-65000});
+  PayReview.accept(d,false,"same","微信支付",t,t,f);
+  assertNull(d.local("same"));assertEquals(0,PayReview.count(d));
+  PayReview.accept(d,true,"other","微信支付",t,t,new String[]{"25","面馆","餐饮"});
+  assertNotNull(d.local("other"));assertEquals(0,PayReview.count(d));
  }
 }
