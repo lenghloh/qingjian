@@ -51,7 +51,7 @@ public class OfflineRegression {
   View panel=dialog().getWindow().getDecorView();
   assertNotNull(text(panel,"添加收入分类"));assertNull(text(panel,"归属分类"));
   find(panel,EditText.class,null).setText("稿费");
-  tap(((AlertDialog)dialog()).getButton(-1));
+  tap(text(panel,"保存"));
   assertNotNull(text(root(),"稿费"));assertNull(text(root(),"餐饮"));
   s.db.insertLocal("1",new JSONObject().put("date","2020-12-31").put("type","收入").put("category","稿费").put("amount","1.25").put("merchant","写作"));
   tap(text(root(),"支出"));assertNull(text(root(),"稿费"));
@@ -61,7 +61,7 @@ public class OfflineRegression {
   assertNull(text(dialog().getWindow().getDecorView(),"餐饮"));
   dialog().dismiss();
   assertTrue(((View)text(root(),"稿费").getParent()).performLongClick());
-  tap(((AlertDialog)dialog()).getButton(-3));tap(((AlertDialog)dialog()).getButton(-1));
+  tap(text(dialog().getWindow().getDecorView(),"删除分类"));tap(text(dialog().getWindow().getDecorView(),"删除"));
   assertNull(text(root(),"稿费"));assertTrue(Arrays.asList(s.visibleCats(false)).contains("稿费"));
   assertEquals("稿费",s.db.local("1").getString("category"));
   tap(text(root(),"管理"));tap(text(dialog().getWindow().getDecorView(),"已删除"));

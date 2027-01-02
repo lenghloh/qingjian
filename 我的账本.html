@@ -1247,6 +1247,26 @@ h2 {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.claim-toggle { position:relative; display:inline-flex; padding:4px; border-radius:99px; background:var(--bg-subtle); font-size:13px; font-weight:600 }
+.claim-toggle input { position:absolute; inset:0; width:100%; height:100%; opacity:0; margin:0; cursor:pointer }
+.claim-toggle input:checked+span, .claim-toggle input:not(:checked)~span:last-child { display:none }
+.claim-toggle:focus-within { outline:2px solid var(--focus-ring); outline-offset:3px }
+.claim-toggle span { padding:8px 11px; border-radius:99px; color:var(--text-muted) }
+.claim-toggle input:not(:checked)+span, .claim-toggle input:checked~span:last-child,
+#ranges button[aria-pressed=true] { color:white; background:var(--accent-solid) }
+.claim-badge { flex:none; font-size:12px; padding:3px 7px; border-radius:8px; background:var(--accent-soft); color:var(--accent-text) }
+#exportRange { margin:auto; width:min(420px,94vw); padding:22px; border:0; border-radius:22px; background:var(--bg-surface); color:var(--text-primary); box-shadow:0 16px 60px #0b4b4226 }
+#exportRange::backdrop { background:rgba(15,40,36,.36) }
+#exportRange h2 { font-size:19px; margin:0 0 16px }
+#ranges, .export-dates, .export-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px }
+#ranges button { flex:auto; padding:8px; border-radius:14px; font-size:13px; background:var(--bg-subtle) }
+.export-dates label { flex:1; font-size:13px; color:var(--text-secondary) }
+.export-dates input { width:100%; margin-top:6px; border:1px solid var(--border-subtle); border-radius:12px; padding:10px; background:var(--bg-page); color:inherit }
+#exportInfo { font-size:13px; color:var(--text-muted); margin-top:14px }
+.export-actions button { flex:1; padding:12px; border-radius:14px; background:var(--bg-subtle) }
+#downloadCsv { color:white; background:var(--accent-solid) }
+#downloadCsv:disabled { opacity:.46; cursor:not-allowed }
+#exportRange button:hover { filter:brightness(.96) }
 </style>
 </head>
 <body>
@@ -1277,6 +1297,10 @@ h2 {
         </button>
       </div>
       <button id="todayBtn" type="button" class="btn-ghost" hidden>回到本月</button>
+      <label class="claim-toggle">
+        <input id="includeReimbursable" type="checkbox" aria-label="计入可报销支出">
+        <span>排除可报销</span><span>含可报销</span>
+      </label>
       <button id="exportBtn" type="button" class="btn-surface">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 4v11m0 0l-4-4m4 4l4-4M4 17v1.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V17"/>
@@ -1331,7 +1355,6 @@ h2 {
           <select id="project"><option value="">全部项目</option></select>
           <svg class="select-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
         </div>
-        <label class="hint-note" style="display:flex;align-items:center;gap:8px;cursor:pointer;min-height:42px"><input id="includeReimbursable" type="checkbox" style="accent-color:#0d6b5d;width:17px;height:17px">计入可报销支出</label>
         <p class="hint-note">按交易月统计，退款自动抵扣当月净支出。转账、还款及垫付款单列，不计入消费总额。</p>
       </div>
     </aside>
@@ -1373,6 +1396,20 @@ h2 {
   </footer>
 </main>
 
+<dialog id="exportRange" aria-labelledby="exportTitle">
+  <h2 id="exportTitle">导出账单</h2>
+  <div id="ranges">
+    <button data-range="month">当月</button><button data-range="three">近3月</button>
+    <button data-range="year">今年</button><button data-range="all">全部</button>
+    <button data-range="custom">自定义</button>
+  </div>
+  <div class="export-dates">
+    <label>开始日期<input id="exportFrom" type="date"></label>
+    <label>结束日期<input id="exportTo" type="date"></label>
+  </div>
+  <p id="exportInfo" role="status"></p>
+  <div class="export-actions"><button id="closeExport">取消</button><button id="downloadCsv">导出 CSV</button></div>
+</dialog>
 <script>
 const $ = id => document.getElementById(id)
 const now = new Date()
@@ -1474,6 +1511,16 @@ function updateSegmentedUI() {
   $('segIndicator').style.transform = `translateX(${idx * 100}%)`
   document.querySelectorAll('.seg-btn').forEach(btn => {
     btn.setAttribute('aria-pressed', btn.dataset.flow === flow ? 'true' : 'false')
+  })
+}
+
+function filterRows(rows, query) {
+  const q = query.trim().toLowerCase()
+  return rows.filter(x => {
+    const isIn = ['收入', '退款', '收回'].includes(x.type)
+    if ((flow === 'in' && !isIn) || (flow === 'out' && isIn)) return false
+    if (catFilter && catBase(x.category) !== catFilter) return false
+    return !q || [x.merchant, x.note, x.category, x.channel, x.type, x.date, x.project, '#' + x.id].join(' ').toLowerCase().includes(q)
   })
 }
 
@@ -1612,18 +1659,7 @@ function render() {
   }
 
   // Filter rows
-  const ql = qVal.toLowerCase()
-  shown = a.filter(x => {
-    const isIn = ['收入', '退款', '收回'].includes(x.type)
-    if (flow === 'in' && !isIn) return false
-    if (flow === 'out' && isIn) return false
-    if (catFilter && catBase(x.category) !== catFilter) return false
-    if (ql) {
-      const hay = [x.merchant, x.note, x.category, x.channel, x.type, x.date, x.project, '#' + x.id].join(' ').toLowerCase()
-      if (!hay.includes(ql)) return false
-    }
-    return true
-  })
+  shown = filterRows(a, qVal)
 
   $('count').textContent = shown.length + ' 笔'
   const rows = $('rows')
@@ -1684,7 +1720,8 @@ function render() {
 
     const meta = el(body, 'div', '', 'row-meta')
     if (x.note) el(meta, 'span', x.note, 'meta-note')
-    const parts = [x.reimbursable ? "可报销" : "", x.channel, x.project, '#' + x.id].filter(Boolean)
+    if (x.reimbursable) el(titleLine, 'span', '可报销', 'claim-badge')
+    const parts = [x.channel, x.project, '#' + x.id].filter(Boolean)
     parts.forEach((part, idx) => {
       if (idx > 0 || x.note) el(meta, 'span', '·', 'meta-sep')
       el(meta, 'span', part)
@@ -1710,6 +1747,7 @@ window.updateLedger = a => {
   if (key === last) return
   last = key
   data = a
+  if (rangeDialog.open) previewExport()
   const p = $('project'), v = p.value
   p.length = 1
   for (const k of new Set(a.map(x => x.project).filter(Boolean))) p.add(new Option(k, k))
@@ -1758,15 +1796,55 @@ document.querySelectorAll('.seg-btn').forEach(btn => {
   }
 })
 
-$('exportBtn').onclick = () => {
+const rangeDialog = $('exportRange')
+const from = $('exportFrom'), to = $('exportTo')
+function exportRows() {
+  const project = $('project').value
+  if (!from.value || !to.value || from.value > to.value) return []
+  return filterRows(data.filter(x => x.date >= from.value && x.date <= to.value &&
+    (!project || x.project === project)), $('q').value)
+}
+function previewExport() {
+  const count = exportRows().length
+  $('exportInfo').textContent = !from.value || !to.value ? '请选择起止日期' :
+    from.value > to.value ? '开始日期不能晚于结束日期' :
+    '共 ' + count + ' 笔 · 保留当前筛选，含可报销明细'
+  $('downloadCsv').disabled = !count
+}
+function chooseRange(mode) {
+  const [year, month] = ($('month').value || todayYm).split('-').map(Number)
+  let first = '', lastDay = ''
+  if (mode === 'all') for (const {date} of data) {
+    if (!first || first > date) first = date
+    if (lastDay < date) lastDay = date
+  }
+  const end = new Date(year, month, 0)
+  const ranges = {
+    month: [ym(end) + '-01', ym(end) + '-' + end.getDate()],
+    three: [ym(new Date(year, month - 3, 1)) + '-01', ym(end) + '-' + end.getDate()],
+    year: [now.getFullYear() + '-01-01', now.getFullYear() + '-12-31'],
+    all: [first || todayStr, lastDay || todayStr]
+  }
+  if (ranges[mode]) [from.value, to.value] = ranges[mode]
+  for (const button of $('ranges').children) button.setAttribute('aria-pressed', String(mode === button.dataset.range))
+  previewExport()
+}
+for (const button of $('ranges').children) button.onclick = () => chooseRange(button.dataset.range)
+from.oninput = to.oninput = () => chooseRange('custom')
+$('exportBtn').onclick = () => { chooseRange('month'); rangeDialog.showModal() }
+$('closeExport').onclick = () => rangeDialog.close()
+$('downloadCsv').onclick = () => {
+  const rows = exportRows().sort((x,y) => (y.date + (y.time || '')).localeCompare(x.date + (x.time || '')))
+  if (!rows.length) { previewExport(); return }
   const csv = [
     ['编号', '日期', '时间', '类型', '商家', '分类', '金额', '项目', '渠道', '备注', '可报销'],
-    ...shown.map(x => [x.id, x.date, x.time, x.type, x.merchant, x.category, (x.cents / 100).toFixed(2), x.project, x.channel, x.note, x.reimbursable ? "是" : "否"])
+    ...rows.map(x => [x.id, x.date, x.time, x.type, x.merchant, x.category, (x.cents / 100).toFixed(2), x.project, x.channel, x.note, x.reimbursable ? "是" : "否"])
   ]
   const body = '\ufeff' + csv.map(r => r.map(v => '"' + String(v ?? '').replace(/^[\s]*[=+@-]/, "'$&").replaceAll('"', '""') + '"').join(',')).join('\r\n')
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([body], { type: 'text/csv' }))
-  link.download = ($('month').value || todayYm) + '账单.csv'
+  link.download = from.value + '至' + to.value + '账单.csv'
+  rangeDialog.close()
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 2000)
 }

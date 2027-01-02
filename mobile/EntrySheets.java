@@ -1,0 +1,208 @@
+package cn.qingjian.book;
+
+import android.app.Dialog;
+import android.graphics.*;
+import android.view.*;
+import android.widget.*;
+import android.text.*;
+import java.util.*;
+import org.json.JSONObject;
+import static cn.qingjian.book.Screen.*;
+
+final class EntrySheets {
+ final Screen ui;
+ EntrySheets(Screen ui){this.ui=ui;}
+
+ void batchEdit(){
+  if(ui.selected.isEmpty()){ui.say("先勾选要修改的账单");return;}
+  boolean[] income={ui.flow.equals("in")};
+  String[] date={null},cat={null};
+  LinearLayout body=ui.layout(false);body.setPadding(ui.dp(20),ui.dp(12),ui.dp(20),ui.dp(4));
+  body.addView(ui.label("将对选中的 "+ui.selected.size()+" 笔账单做同样修改；留空或不点的项保持不变。",12,SUB,false));ui.space(body,10);
+  // 备注
+  LinearLayout nr=ui.layout(true);nr.setGravity(Gravity.CENTER_VERTICAL);
+  nr.addView(ui.label("备注",14,SUB,true),ui.size(ui.dp(40),-2));
+  EditText noteInput=new EditText(ui);noteInput.setHint("留空则不修改备注");noteInput.setSingleLine(true);noteInput.setTextSize(15);noteInput.setTextColor(INK);noteInput.setHintTextColor(0xff93a3a1);noteInput.setBackground(ui.box(WHITE,12));noteInput.setPadding(ui.dp(10),ui.dp(11),ui.dp(10),ui.dp(11));
+  LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(0,-2,1);nlp.leftMargin=ui.dp(8);nr.addView(noteInput,nlp);
+  body.addView(nr);ui.space(body,8);
+  // 分类
+  LinearLayout cr=ui.layout(true);cr.setGravity(Gravity.CENTER_VERTICAL);
+  cr.addView(ui.label("分类",14,SUB,true),ui.size(ui.dp(40),-2));
+  TextView catBtn=ui.label("不改  ▾",14,INK,true);
+  catBtn.setBackground(ui.pressFillBg(WHITE,0x180d6b5d,12));ui.pressable(catBtn);catBtn.setPadding(ui.dp(10),0,ui.dp(10),0);catBtn.setGravity(Gravity.CENTER_VERTICAL);catBtn.setMinHeight(ui.dp(42));
+  LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(0,ui.dp(42),1);clp.leftMargin=ui.dp(8);cr.addView(catBtn,clp);
+  catBtn.setOnClickListener(v->ui.pickCategory("",income[0],(name,inc)->{
+   cat[0]=name;income[0]=inc;
+   catBtn.setText("  "+name+"  ▾");catBtn.setTextColor(GREEN);
+  }));
+  body.addView(cr);ui.space(body,8);
+  // 日期
+  LinearLayout dr=ui.layout(true);dr.setGravity(Gravity.CENTER_VERTICAL);
+  dr.addView(ui.label("日期",14,SUB,true),ui.size(ui.dp(40),-2));
+  TextView dateBtn=ui.label("不改  ▾",14,INK,true);
+  ui.num(dateBtn);dateBtn.setBackground(ui.pressFillBg(WHITE,0x180d6b5d,12));ui.pressable(dateBtn);dateBtn.setPadding(ui.dp(10),0,ui.dp(10),0);dateBtn.setGravity(Gravity.CENTER_VERTICAL);dateBtn.setMinHeight(ui.dp(42));
+  LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(0,ui.dp(42),1);dlp.leftMargin=ui.dp(8);dr.addView(dateBtn,dlp);
+  Calendar picked=Calendar.getInstance();
+  dateBtn.setOnClickListener(v->ui.chooseDate(picked,()->{
+   date[0]=ui.fmt("yyyy-MM-dd",picked.getTime());
+   dateBtn.setText("  "+date[0]+"  ▾");dateBtn.setTextColor(GREEN);
+  }));
+  body.addView(dr);
+  ScrollView wrap=new ScrollView(ui);wrap.addView(body);
+  Sheet panel=new Sheet(ui,"批量修改 "+ui.selected.size()+" 笔",null,wrap);
+  Dialog d=panel.dialog;
+  panel.action("取消",false,null);
+  panel.button("应用",true).setOnClickListener(v->{
+   String nt=noteInput.getText().toString().trim();
+   if(nt.isEmpty()&&date[0]==null&&cat[0]==null){ui.say("没有要修改的内容");return;}
+   ui.hideSoft();d.dismiss();
+   ui.applyBatchEdit(nt,date[0],cat[0],income[0]);
+  });d.show();
+ }
+ View noteSuggestions(final EditText target,String cat,boolean incomeSide,final boolean onWhite){
+  final ArrayList<String> notes=ui.frequentNotes(cat,incomeSide,10);
+  if(notes.isEmpty())return null;
+  HorizontalScrollView hs=new HorizontalScrollView(ui);
+  hs.setHorizontalScrollBarEnabled(false);
+  hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+  LinearLayout row=ui.layout(true);
+  row.setPadding(ui.dp(1),ui.dp(1),ui.dp(1),ui.dp(1));
+  final ArrayList<TextView> pills=new ArrayList<>();
+  final Runnable syncActive=()->{
+   String cur=target.getText()==null?"":target.getText().toString().trim();
+   for(int i=0;i<pills.size();i++){
+    boolean on=notes.get(i).equals(cur);
+    TextView tv=pills.get(i);
+    tv.setTextColor(on?GREEN:SUB);
+    tv.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL),on?Typeface.BOLD:Typeface.NORMAL);
+    tv.setBackground(on?ui.pressFillBg(MINT,0x220d6b5d,99):(onWhite?ui.pressFillBg(SUBTLE,0x180d6b5d,99):ui.pressCardBg(99)));
+   }
+  };
+  for(int i=0;i<notes.size();i++){
+   if(i>0)ui.space(row,7);
+   final String txt=notes.get(i);
+   TextView pill=ui.label(txt,12,SUB,false);
+   pill.setSingleLine(true);
+   pill.setPadding(ui.dp(11),ui.dp(6),ui.dp(11),ui.dp(6));
+   pill.setOnClickListener(v->{
+    target.setText(txt);
+    target.setSelection(txt.length());
+    syncActive.run();
+   });
+   pill.setOnLongClickListener(v->{
+    Sheet.confirm(ui,"不再推荐这条备注？",txt+" · 仅影响当前分类的推荐","不再推荐",()->{
+     Set<String> hidden=new HashSet<>(ui.db.prefs.getStringSet("hiddenNotes",Collections.emptySet()));
+     hidden.add(ui.noteKey(cat,incomeSide,txt));ui.db.prefs.edit().putStringSet("hiddenNotes",hidden).apply();
+     int index=pills.indexOf(pill);
+     if(index>0)row.removeViewAt(row.indexOfChild(pill)-1);
+     else if(pills.size()>1)row.removeViewAt(1);
+     row.removeView(pill);pills.remove(index);notes.remove(index);
+     if(pills.isEmpty())hs.setVisibility(View.GONE);
+    });
+    return true;
+   });
+   ui.pressable(pill);
+   pills.add(pill);
+   row.addView(pill);
+  }
+  TextWatcher watcher=new TextWatcher(){
+   public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+   public void onTextChanged(CharSequence s,int a,int b,int c){syncActive.run();}
+   public void afterTextChanged(Editable s){}
+  };
+  target.addTextChangedListener(watcher);
+  hs.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+   public void onViewAttachedToWindow(View v){}
+   public void onViewDetachedFromWindow(View v){target.removeTextChangedListener(watcher);}
+  });
+  syncActive.run();
+  hs.addView(row,ui.size(-2,-2));
+  return hs;
+ }
+ void fillNoteSlot(FrameLayout slot,EditText target,String cat,boolean incomeSide,boolean onWhite,int topPadDp){
+  slot.removeAllViews();
+  View bar=noteSuggestions(target,cat,incomeSide,onWhite);
+  if(bar==null){slot.setVisibility(View.GONE);return;}
+  slot.setVisibility(View.VISIBLE);
+  slot.setPadding(0,ui.dp(topPadDp),0,0);
+  slot.addView(bar,new FrameLayout.LayoutParams(-1,-2));
+ }
+ void quickNote(Entry e){
+  EditText input=new EditText(ui);
+  String init=e.note==null?"":e.note.trim();
+  if(init.isEmpty()&&e.merchant!=null){String mg=e.merchant.trim();if(!mg.isEmpty()&&!mg.equals(e.cat()))init=mg;}
+  input.setText(init);input.setHint("备注");input.setSingleLine(true);input.setTextSize(16);input.setTextColor(INK);input.setHintTextColor(0xff93a3a1);input.setBackground(ui.box(WHITE,12));input.setPadding(ui.pad,ui.dp(12),ui.pad,ui.dp(12));
+  LinearLayout wrap=ui.layout(false);wrap.setPadding(ui.dp(20),ui.dp(8),ui.dp(20),ui.dp(2));wrap.addView(input,ui.size(-1,-2));
+  View quickNotes=noteSuggestions(input,e.cat(),isIncomeKind(e.kind),true);
+  if(quickNotes!=null){ui.space(wrap,8);wrap.addView(quickNotes,ui.size(-1,-2));}
+  Sheet panel=new Sheet(ui,"修改备注",e.cat()+" · "+ui.money(e.cents),wrap);
+  panel.action("清空",false,()->ui.m().saveNote(e,""));
+  panel.action("保存",true,()->ui.m().saveNote(e,input.getText().toString().trim()));
+  panel.dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+  input.requestFocus();input.setSelection(input.length());panel.dialog.show();
+ }
+ void quickCategory(Entry e){
+  ui.pickCategory(e.cat(),e.income(),(name,income)->{
+   try{ui.m().saveEdit(e,new JSONObject().put("category",name).put("type",typeFor(name,income,e.kind)));}
+   catch(Exception ex){ui.say("修改失败");}
+  });
+ }
+ void editEntry(Entry e){
+  LinearLayout body=ui.layout(false);body.setPadding(ui.dp(20),ui.dp(12),ui.dp(20),ui.dp(4));
+  final String[] sel={e.cat()};final String[] selType={e.kind};
+  // 备注
+  LinearLayout nr=ui.layout(true);nr.setGravity(Gravity.CENTER_VERTICAL);
+  nr.addView(ui.label("备注",14,SUB,true),ui.size(ui.dp(40),-2));
+  EditText note=new EditText(ui);note.setHint("备注");note.setText(e.note==null?"":e.note);note.setSingleLine(true);note.setTextSize(15);note.setTextColor(INK);note.setHintTextColor(0xff93a3a1);note.setBackground(ui.box(WHITE,12));note.setPadding(ui.dp(10),ui.dp(11),ui.dp(10),ui.dp(11));
+  LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(0,-2,1);nlp.leftMargin=ui.dp(8);nr.addView(note,nlp);
+  body.addView(nr);
+  final FrameLayout noteSlot=new FrameLayout(ui);
+  fillNoteSlot(noteSlot,note,sel[0],isIncomeKind(selType[0]),true,6);
+  body.addView(noteSlot,ui.size(-1,-2));
+  ui.space(body,8);
+  // 金额
+  LinearLayout ar=ui.layout(true);ar.setGravity(Gravity.CENTER_VERTICAL);
+  ar.addView(ui.label("金额",14,SUB,true),ui.size(ui.dp(40),-2));
+  EditText amt=new EditText(ui);amt.setText(String.format(Locale.US,"%.2f",e.cents/100.0));amt.setInputType(8194);ui.num(amt);amt.setTextSize(18);amt.setSingleLine();amt.setTextColor(INK);amt.setBackground(ui.box(WHITE,12));amt.setPadding(ui.dp(10),ui.dp(8),ui.dp(10),ui.dp(8));
+  LinearLayout.LayoutParams alp=new LinearLayout.LayoutParams(0,-2,1);alp.leftMargin=ui.dp(8);ar.addView(amt,alp);
+  body.addView(ar);ui.space(body,8);
+  // 分类（点开选择，可自定义）
+  LinearLayout cr=ui.layout(true);cr.setGravity(Gravity.CENTER_VERTICAL);
+  cr.addView(ui.label("分类",14,SUB,true),ui.size(ui.dp(40),-2));
+  final Icons.CatIcon catIc=new Icons.CatIcon(ui,sel[0],ui.catColor(sel[0]));
+  TextView catName=ui.label("  "+sel[0]+"  ▾",14,INK,true);
+  LinearLayout catBtn=ui.layout(true);catBtn.setGravity(Gravity.CENTER_VERTICAL);catBtn.setPadding(ui.dp(10),0,ui.dp(10),0);catBtn.setBackground(ui.pressFillBg(WHITE,0x180d6b5d,12));ui.pressable(catBtn);
+  catBtn.addView(catIc,ui.size(ui.dp(24),ui.dp(24)));catBtn.addView(catName);
+  LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(0,ui.dp(42),1);clp.leftMargin=ui.dp(8);cr.addView(catBtn,clp);
+  CheckBox claim=ui.reimbursementBox(e.reimbursable,e.kind);
+  catBtn.setOnClickListener(v->ui.pickCategory(sel[0],isIncomeKind(selType[0])||"退款".equals(selType[0]),(name,income)->{
+   sel[0]=name;selType[0]=typeFor(name,income,selType[0]);
+   claim.setVisibility("支出".equals(selType[0])?View.VISIBLE:View.GONE);
+   catIc.setCat(name,ui.catColor(name));catName.setText("  "+name+"  ▾");
+   fillNoteSlot(noteSlot,note,sel[0],isIncomeKind(selType[0]),true,6);
+  }));
+  body.addView(cr);body.addView(claim);ui.space(body,8);
+  Calendar day=ui.calendarFor(e.date);String[] clock={e.time};
+  TextView dateBtn=ui.dateChip(day);
+  for(TextView field:new TextView[]{dateBtn,ui.timeChip(clock)}){
+   LinearLayout dr=ui.layout(true);dr.addView(ui.label(field==dateBtn?"日期":"时间",14,SUB,true),ui.size(ui.dp(48),-2));
+   ui.fill(dr,field);body.addView(dr);ui.space(body,8);
+  }
+  ScrollView wrap=new ScrollView(ui);wrap.addView(body);
+  Sheet panel=new Sheet(ui,"修改这笔账单",null,wrap);
+  Dialog d=panel.dialog;
+  panel.action("删除",false,()->confirmDelete(e));
+  panel.button("保存",true).setOnClickListener(v->{
+   String a=amt.getText().toString().trim(),nt=note.getText().toString().trim();
+   if(!a.matches("[0-9]{1,9}(\\.[0-9]{1,2})?")||Double.parseDouble(a)<=0){ui.say("请检查金额");return;}
+   try{
+    JSONObject f=new JSONObject().put("note",nt).put("category",sel[0]).put("type",selType[0]).put("amount",a).put("date",ui.fmt("yyyy-MM-dd",day.getTime())).put("time",clock[0]);
+    f.put("reimbursable","支出".equals(selType[0])&&claim.isChecked());
+    ui.hideSoft();d.dismiss();ui.m().saveEdit(e,f);
+   }catch(Exception ex){ui.say("文字太长或格式有误");}
+  });d.show();
+ }
+ void confirmDelete(Entry e){
+  Sheet.confirm(ui,"删除这笔记录？",e.kind+"  "+ui.money(e.cents)+"  "+e.merchant+"\n"+(e.local()?"删除后不可恢复。":ui.m().deletionWarning(true)),"删除",()->ui.m().deleteEntry(e));
+ }
+}

@@ -7,6 +7,8 @@ import android.database.sqlite.*;
 import android.os.*;
 import android.provider.Settings;
 import android.widget.*;
+import android.view.*;
+import static cn.qingjian.book.Screen.*;
 import java.util.*;
 import java.text.SimpleDateFormat;
 import org.json.*;
@@ -155,38 +157,74 @@ public final class PayReview extends BroadcastReceiver {
   },"确认记账");
  }
  static void list(Main a){
-  List<String> ids=new ArrayList<>(),lines=new ArrayList<>();
+  List<String> ids=new ArrayList<>();
+  Map<String,JSONObject> items=new HashMap<>();
   try(Cursor c=table(a.db).rawQuery("SELECT id,data FROM pay_review WHERE data IS NOT NULL ORDER BY at DESC",null)){
    while(c.moveToNext())try{
-    JSONObject d=new JSONObject(c.getString(1));
-    lines.add(summary(d)+"\n"+d.optString("date")+" "+d.optString("time")+" · "+d.optString("channel"));ids.add(c.getString(0));
+    String key=c.getString(0);
+    items.put(key,new JSONObject(c.getString(1)));ids.add(key);
    }catch(JSONException ignored){}
   }
-  if(lines.isEmpty()){a.say("暂无待确认付款");return;}
-  new AlertDialog.Builder(a).setTitle("待确认付款").setItems(lines.toArray(new String[0]),(dlg,n)->{
-   String id=ids.get(n);JSONObject d=get(a.db,id);if(d==null)return;
-   AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle(summary(d)).setNeutralButton("忽略",(z,j)->{finish(a.db,id,null,true);a.draw();})
-    .setNegativeButton("修改",(z,j)->edit(a,id));
-   if(d.optLong("cents")>0)b.setPositiveButton("确认记账",(z,j)->{finish(a.db,id,null,false);a.draw();});
-   b.show();
-  }).show();
+  if(ids.isEmpty()){a.say("暂无待确认付款");return;}
+  ListView list=new ListView(a);list.setDivider(null);
+  list.setPadding(a.dp(14),0,a.dp(14),0);
+  Sheet panel=new Sheet(a,"待确认付款","确认后才会计入账本",list);
+  list.setAdapter(new BaseAdapter(){
+   public int getCount(){return ids.size();}
+   public JSONObject getItem(int n){return items.get(ids.get(n));}
+   public long getItemId(int n){return n;}
+   void resolve(String id,boolean skip){
+    if(!finish(a.db,id,null,skip))a.say("这笔已处理");
+    ids.remove(id);notifyDataSetChanged();
+    if(ids.isEmpty())panel.dialog.dismiss();
+    a.draw();
+   }
+   public View getView(int n,View old,ViewGroup parent){
+    String id=ids.get(n);JSONObject item=getItem(n);
+    LinearLayout card=a.layout(false);
+    card.setPadding(a.dp(12),a.dp(14),a.dp(12),a.dp(12));card.setBackground(a.cardBg(16));
+    card.addView(a.num(a.label(summary(item),16,INK,true)));
+    a.space(card,5);
+    card.addView(a.num(a.label(item.optString("date")+" "+item.optString("time")+" · "+item.optString("channel"),12,SUB,false)));
+    LinearLayout actions=a.layout(true);a.space(card,12);card.addView(actions);
+    a.fill(actions,a.chip("忽略",v->resolve(id,true)));a.space(actions,6);
+    a.fill(actions,a.chip("修改",v->{panel.dialog.dismiss();edit(a,id);}));a.space(actions,6);
+    boolean valid=item.optLong("cents")>0;
+    TextView save=a.amountLabel("确认记账",14,valid?WHITE:MUTED);
+    save.setGravity(Gravity.CENTER);save.setBackground(a.pressFillBg(valid?GREEN:SUBTLE,0x30ffffff,14));
+    save.setOnClickListener(v->resolve(id,false));save.setEnabled(valid);a.pressable(save);
+    actions.addView(save,new LinearLayout.LayoutParams(0,a.dp(42),1.55f));
+    LinearLayout row=a.layout(false);row.addView(card);a.space(row,10);return row;
+   }
+  });
+  panel.dialog.show();
  }
  static void settings(Main a,LinearLayout card){
   boolean on=a.db.prefs.getBoolean(REVIEW,false);
   a.addCardDivider(card);
   a.settingsRow(card,"扫码付款确认 · "+(!on?"未开启":!enabled(a.db)?"已暂停":PayAssist.connected?"已开启":"待授权"),v->{
-   AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle("扫码付款确认")
-    .setMessage("开启后，请允许支付通知识别和青简发送通知，并在系统无障碍设置中启用「青简 · 扫码付款」。\n\n仅匹配微信和支付宝的点击与窗口切换事件。打开扫一扫或付款码后留意 3 分钟，不截图、不读取二维码。\n\n微信、支付宝的付款通知即使没识别到扫码也会先等你确认。未确认不计入账本，不同步。可随时暂停。")
-    .setNegativeButton("返回",null);
-   if(on)b.setNeutralButton("恢复自动记账",(x,i)->{
+   LinearLayout tips=a.layout(false);tips.setPadding(a.dp(14),0,a.dp(14),0);
+   String[][] blocks={
+    {"授权方式","允许支付通知识别和青简发送通知，再在无障碍设置中启用「青简 · 扫码付款」。"},
+    {"只留意付款操作","仅匹配微信和支付宝的点击与窗口切换。打开扫一扫或付款码后留意 3 分钟，不截图、不读取二维码。"},
+    {"确认后记账","即使未检测到扫码，微信和支付宝付款通知也会等你确认。未确认不入账、不同步，可随时暂停。"}
+   };
+   for(String[] block:blocks){
+    LinearLayout info=a.layout(false);info.setBackground(a.cardBg(16));
+    info.setPadding(a.dp(14),a.dp(12),a.dp(14),a.dp(12));
+    info.addView(a.label(block[0],14,GREEN,true));a.space(info,5);
+    info.addView(a.label(block[1],14,SUB,false));tips.addView(info);a.space(tips,8);
+   }
+   Sheet b=new Sheet(a,"扫码付款确认",null,tips);
+   if(on)b.action("恢复自动记账",false,()->{
     a.db.prefs.edit().remove(REVIEW).remove("scanAt.微信支付").remove("scanAt.支付宝").apply();
     for(String ch:new String[]{"微信支付","支付宝"})manager(a.db).cancel(ch,501);
     a.say("已恢复原支付通知模式");a.draw();
    });
-   b.setPositiveButton(on?"无障碍设置":"开启并去授权",(x,i)->{
+   b.action(on?"无障碍设置":"开启并去授权",true,()->{
     a.db.prefs.edit().putBoolean(REVIEW,true).apply();
     try{a.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));}catch(Exception e){a.say("请在系统设置中打开无障碍服务");}
-   }).show();
+   });b.dialog.show();
   });
   if(on&&!manager(a.db).areNotificationsEnabled()){
    a.settingsRow(card,"允许青简发送确认通知",v->{

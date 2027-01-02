@@ -191,7 +191,9 @@ public final class ReleaseUpdates extends JobService {
    try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/lenghloh/qingjian/releases")));}
    catch(Exception e){a.say("无法打开浏览器");}
   }));
-  new AlertDialog.Builder(a).setTitle("GitHub 更新").setView(body).setPositiveButton("完成",null).show();
+  body.setBackground(a.cardBg(18));
+  Sheet panel=new Sheet(a,"GitHub 更新",null,body);
+  panel.action("完成",true,null);panel.dialog.show();
  }
  static void manual(Main a){
   start(a.db,()->a.runOnUiThread(()->{

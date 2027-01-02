@@ -74,6 +74,8 @@ abstract class BookActivity extends Screen{
 
   space(col,16);txt("账单管理",17);
   LinearLayout card=layout(false);card.setBackground(cardBg(18));elevate(card,1.5f);
+  settingsRow(card,"月度预算",v->Budget.edit(this));
+  addCardDivider(card);
   settingsRow(card,"导出账单到手机",v->chooseExport());
   addCardDivider(card);
   int shots=shotCount();
@@ -307,14 +309,18 @@ abstract class BookActivity extends Screen{
   try{startActivityForResult(i,6);}catch(ActivityNotFoundException e){say("请先启用系统文件管理器");}
  }
  void pickPrettyDate(String title,String initialDay,final String rangeStart,final String rangeEnd,final boolean pickStart,final DatePick onPick){
+  pickPrettyDate(title,initialDay,rangeStart,rangeEnd,pickStart,Screen.DAILY,onPick);
+ }
+ void pickPrettyDate(String title,String initialDay,String rangeStart,String rangeEnd,boolean pickStart,int unit,DatePick onPick){
   final Dialog[] dlg=new Dialog[1];
   final Calendar viewMonth=calendarFor(initialDay);
+  final int initialYear=viewMonth.get(Calendar.YEAR);
   viewMonth.set(Calendar.DAY_OF_MONTH,1);
   final String todayStr=fmt("yyyy-MM-dd",new Date());
-  final boolean[] monthMode={false};
+  final boolean[] monthMode={unit!=DAILY};
 
   LinearLayout root=layout(false);
-  root.addView(sheetHeader("日历",title,"点击日期选中，点年月可快速切换",v->dlg[0].dismiss()));
+  root.addView(sheetHeader("日历",title,unit==YEARLY?"左右翻页选择年份":unit==MONTHLY?"左右切换年份":"点击日期选中，点年月可快速切换",v->dlg[0].dismiss()));
 
   LinearLayout body=layout(false);body.setPadding(dp(16),dp(2),dp(16),dp(16));
 
@@ -332,7 +338,7 @@ abstract class BookActivity extends Screen{
   nextBtn.setBackground(pressFillBg(SUBTLE,0x180d6b5d,12));pressable(nextBtn);
   nav.addView(nextBtn,size(dp(38),dp(38)));space(nav,8);
 
-  TextView todayBtn=label("今天",12,GREEN,true);todayBtn.setGravity(Gravity.CENTER);
+  TextView todayBtn=label(unit==YEARLY?"今年":unit==MONTHLY?"本月":"今天",12,GREEN,true);todayBtn.setGravity(Gravity.CENTER);
   todayBtn.setPadding(dp(11),dp(9),dp(11),dp(9));todayBtn.setBackground(pressFillBg(MINT,0x220d6b5d,12));
   todayBtn.setOnClickListener(v->{dlg[0].dismiss();onPick.run(todayStr);});pressable(todayBtn);
   nav.addView(todayBtn);
@@ -341,24 +347,26 @@ abstract class BookActivity extends Screen{
   final LinearLayout gridWrap=layout(false);gridWrap.setBackground(cardBg(18));gridWrap.setPadding(dp(8),dp(10),dp(8),dp(10));
   elevate(gridWrap,1f);
   body.addView(gridWrap,size(-1,-2));
-  root.addView(body);
+  ScrollView calendarScroll=new ScrollView(this);calendarScroll.addView(body);root.addView(calendarScroll);
 
   final Runnable[] render={null};
   prevBtn.setOnClickListener(v->{
-   viewMonth.add(monthMode[0]?Calendar.YEAR:Calendar.MONTH,-1);
+   viewMonth.add(monthMode[0]?Calendar.YEAR:Calendar.MONTH,(unit==YEARLY?12:1)*-1);
    render[0].run();
   });
   nextBtn.setOnClickListener(v->{
-   viewMonth.add(monthMode[0]?Calendar.YEAR:Calendar.MONTH,1);
+   viewMonth.add(monthMode[0]?Calendar.YEAR:Calendar.MONTH,(unit==YEARLY?12:1)*1);
    render[0].run();
   });
-  ymBtn.setOnClickListener(v->{monthMode[0]=!monthMode[0];render[0].run();});
+  if(unit==DAILY)ymBtn.setOnClickListener(v->{monthMode[0]=!monthMode[0];render[0].run();});
 
   render[0]=()->{
    gridWrap.removeAllViews();
    int y=viewMonth.get(Calendar.YEAR),m=viewMonth.get(Calendar.MONTH);
    ymBtn.setText(monthMode[0]?(y+" 年 ▴"):(y+" 年 "+(m+1)+" 月 ▾"));
    if(monthMode[0]){
+    if(unit==YEARLY)ymBtn.setText((y-5)+" – "+(y+6));
+    else if(unit==MONTHLY)ymBtn.setText(y+" 年");
     // 3×4 月份快选网格
     Calendar nowC=Calendar.getInstance();
     int curY=nowC.get(Calendar.YEAR),curM=nowC.get(Calendar.MONTH);
@@ -366,12 +374,19 @@ abstract class BookActivity extends Screen{
      LinearLayout row=layout(true);
      for(int c=0;c<3;c++){
       final int mo=r*3+c;
-      boolean active=(mo==m);
-      boolean isNow=(y==curY&&mo==curM);
-      TextView cell=num(label((mo+1)+" 月",14,active?WHITE:isNow?GREEN:INK,active||isNow));
+      final int year=y-5+mo;
+      boolean active=unit==YEARLY?year==initialYear:mo==m&&y==initialYear;
+      boolean isNow=unit==YEARLY?year==curY:y==curY&&mo==curM;
+      TextView cell=num(label(unit==YEARLY?year+" 年":(mo+1)+" 月",14,active?WHITE:isNow?GREEN:INK,active||isNow));
       cell.setGravity(Gravity.CENTER);
       cell.setBackground(active?pressFillBg(GREEN,0x30ffffff,12):isNow?strokeBox(MINT,GREEN,1f,12):pressFillBg(SUBTLE,0x180d6b5d,12));
-      cell.setOnClickListener(v->{viewMonth.set(Calendar.MONTH,mo);monthMode[0]=false;render[0].run();});
+      cell.setOnClickListener(v->{
+       if(unit!=DAILY){
+        dlg[0].dismiss();
+        onPick.run(String.format(Locale.US,"%04d-%02d-01",unit==YEARLY?year:y,unit==YEARLY?1:mo+1));
+        return;
+       }
+       viewMonth.set(Calendar.MONTH,mo);monthMode[0]=false;render[0].run();});
       pressable(cell);
       LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);
       lp.setMargins(dp(4),dp(4),dp(4),dp(4));
@@ -495,15 +510,12 @@ abstract class BookActivity extends Screen{
  }
  void confirmClearShots(){
   int n=shotCount();if(n<=0)return;
-  new AlertDialog.Builder(this).setTitle("清空 "+n+" 张未入账截图？")
-   .setMessage("仅移除青简里的待处理列表和暂存副本，不影响已记入账本的记录，也不会删除手机相册原图。")
-   .setNegativeButton("取消",null)
-   .setPositiveButton("清空",(d,i)->{
+  Sheet.confirm(this,"清空 "+n+" 张未入账截图？","仅移除青简里的待处理列表和暂存副本，不影响已记入账本的记录，也不会删除手机相册原图。","清空",()->{
     try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id FROM shots",null)){
      while(c.moveToNext())ReceiptFiles.finish(db,c.getString(0));
     }catch(Exception ignored){}
     draw();say("已清空未入账截图");
-   }).show();
+   });
  }
  String shotTimeLabel(long stamp){
   if(stamp<=0)return "";
@@ -1051,7 +1063,7 @@ abstract class BookActivity extends Screen{
     String amt=f.optString("amount",o.optString("amount","0"));o.put("amount",amt);o.put("cents",Store.cents(amt));
     db.updateLocal(e.localId,o);
    }
-   if(f.has("date"))month=calendarFor(f.getString("date"));
+   if(f.has("date")&&query.isEmpty())month=calendarFor(f.getString("date"));
    draw();say("已保存修改");
    autoSend();
   }catch(Exception ex){say("保存失败");}

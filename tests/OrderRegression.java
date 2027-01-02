@@ -107,6 +107,89 @@ public class OrderRegression {
   s.db.insertLocal(id,o);
   if(id.equals("mirror"))s.db.confirmLocal(id,98,o,o.toString());
  }
+ View sheetView(){
+  Dialog d=dialog();assertFalse(d instanceof AlertDialog);return d.getWindow().getDecorView();
+ }
+ @Test public void searchScopeAndSummary()throws Exception{
+  sample("mirror","2024-12-31","支出","餐饮",3450,"11:00");
+  sample("local","2025-01-01","收入","工资",20000,"10:00");
+  sample("claim","2025-01-03","支出","交通",900,"12:00");
+  s.db.updateLocal("claim",s.db.local("claim").put("reimbursable",true));
+  s.month=s.calendarFor("2025-01-01");s.home(0);s.search();frames(250);
+  View sheet=sheetView();assertTrue(text(sheet,"全部时间").isSelected());
+  find(sheet,EditText.class,null).setText("SAMPLE");tap(text(sheet,"搜索"));
+  assertNotNull(text(s.col,"全部时间 · 命中 3 笔"));
+  assertNotNull(text(s.col,"支出 ¥34.50 / 收入 ¥200.00"));
+  s.selectAllMatching();assertEquals(3,s.selected.size());
+  s.search();frames(200);sheet=sheetView();tap(text(sheet,"仅当月"));tap(text(find(sheet,HorizontalScrollView.class,null),"SAMPLE"));
+  assertEquals(2,s.load().hits);assertEquals(0,s.load().gross);assertTrue(s.selected.isEmpty());
+  s.db.includeReimbursable(true);assertEquals(900,s.load().gross);
+  s.query="2025年1月3日";assertEquals(1,s.load().hits);
+  s.query="9.00";assertEquals(1,s.load().hits);
+  s.query="工资";assertEquals(20000,s.load().earn);
+  s.draw();tap(text(s.col,"清除 ×"));assertEquals("out",s.flow);assertEquals("",s.query);
+ }
+ @Test public void editableBudget()throws Exception{
+  sample("a","2024-02-29","支出","餐饮",9500,"09:00");
+  sample("b","2024-02-29","退款","餐饮",500,"10:00");
+  sample("c","2024-02-29","支出","交通",1500,"11:00");
+  s.db.updateLocal("c",s.db.local("c").put("reimbursable",true));
+  s.month=s.calendarFor("2024-02-29");s.home(0);
+  assertFalse(s.db.prefs.contains(Budget.KEY));
+  Budget.edit(s);frames(200);View panel=sheetView();
+  EditText input=find(panel,EditText.class,null);input.setText("1.234");tap(text(panel,"保存"));
+  assertFalse(s.db.prefs.contains(Budget.KEY));input.setText("100");tap(text(panel,"保存"));
+  assertEquals(10000L,s.db.prefs.getLong(Budget.KEY,0));
+  assertEquals(Screen.TODAY_SPEND,text(s.col,"预算剩 ¥10.00").getCurrentTextColor());
+  s.db.includeReimbursable(true);s.draw();
+  TextView warning=text(s.col,"已超预算 ¥5.00");
+  tap((View)warning.getParent().getParent());tap(text(sheetView(),"关闭预算"));
+  assertFalse(s.db.prefs.contains(Budget.KEY));assertNull(text(s.col,"已超预算 ¥5.00"));
+ }
+ @Test public void calendarPickers(){
+  java.util.Calendar date=s.calendarFor("2024-02-01");date.set(java.util.Calendar.HOUR_OF_DAY,19);
+  tap(s.dateChip(date));tap(text(sheetView(),"29"));
+  assertEquals("2024-02-29 19",s.fmt("yyyy-MM-dd HH",date.getTime()));
+  s.month=date;s.period=Screen.YEARLY;s.home(1);s.pickPeriod();frames(200);
+  tap(text(sheetView(),"2023 年"));assertEquals("2023",s.fmt("yyyy",s.month.getTime()));
+  s.period=Screen.MONTHLY;s.pickPeriod();frames(200);tap(text(sheetView(),"12 月"));
+  assertEquals("2023-12",s.ym());
+ }
+ @Test public void switchDraftAndHideNote()throws Exception{
+  sample("a","2024-01-01","支出","餐饮",2000,"12:00");
+  s.db.updateLocal("a",s.db.local("a").put("note","午歺"));
+  s.addCat="餐饮";s.addType="支出";s.addStep=2;s.addAmount="13.45";s.draw();frames(200);
+  s.addNote.setText("保留备注");
+  assertTrue(text(s.page,"午歺").performLongClick());frames(200);
+  tap(text(sheetView(),"不再推荐"));assertTrue(s.frequentNotes("餐饮",false,10).isEmpty());
+  assertEquals("午歺",s.db.local("a").getString("note"));
+  tap((View)text(s.page,"▾").getParent());tap(text(sheetView(),"收入"));
+  tap((View)text(sheetView(),"工资").getParent());
+  assertEquals("工资",s.addCat);assertEquals("收入",s.addType);
+  assertEquals("13.45",s.addAmount);assertEquals("保留备注",s.addNote.getText().toString());
+ }
+ @Test public void drillAndCompare()throws Exception{
+  sample("a","2024-02-29","支出","餐饮",2900,"09:00");
+  sample("b","2024-01-31","支出","餐饮",5800,"09:00");
+  s.month=s.calendarFor("2024-02-29");s.period=Screen.MONTHLY;s.home(1);frames(400);
+  assertNotNull(text(s.col,"↓50.0%"));assertNotNull(text(s.col,"日均 ¥1.00"));
+  StatsPanel.Plot chart=find(s.col,StatsPanel.Plot.class,null);
+  long t=SystemClock.uptimeMillis();
+  for(int id:new int[]{0,1})chart.dispatchTouchEvent(MotionEvent.obtain(t,t+id*50,id,chart.getWidth()*.99f,60,0));
+  assertEquals(28,chart.selectedBar);tap(chart.info);
+  assertEquals(Screen.DAILY,s.period);assertEquals("2024-02-29",s.fmt("yyyy-MM-dd",s.month.getTime()));
+  s.period=Screen.YEARLY;s.home(1);frames(250);
+  chart=find(s.col,StatsPanel.Plot.class,null);chart.selectBar(1);tap(chart.info);
+  assertEquals(Screen.MONTHLY,s.period);assertEquals("2024-02",s.ym());
+ }
+ @Test public void reviewCards()throws Exception{
+  for(String id:new String[]{"save","skip"}){
+   JSONObject row=new JSONObject().put("cents",500).put("amount","5.00").put("type","支出").put("date",s.ym()+"-01").put("merchant",id);
+   PayReview.table(s.db).execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{id,10,"test",500,row.toString()});
+  }
+  PayReview.list(s);frames(300);View panel=sheetView();assertNotNull(text(panel,"修改"));
+  tap(text(panel,"忽略"));tap(text(panel,"确认记账"));assertEquals(500,s.load().gross);
+ }
  @Test public void reimbursementUpgrade(){
   try(android.database.sqlite.SQLiteDatabase sql=android.database.sqlite.SQLiteDatabase.create(null)){
    sql.execSQL("CREATE TABLE mirror(id INTEGER PRIMARY KEY,day TEXT,clock TEXT,merchant TEXT,category TEXT,kind TEXT,cents INTEGER,channel TEXT,project TEXT,memo TEXT)");
@@ -232,8 +315,8 @@ public class OrderRegression {
   toggleSpending();
   Screen.Entry claim=null;for(Screen.Entry e:r.list)if(e.reimbursable)claim=e;
   assertNotNull(claim);s.editEntry(claim);frames(200);
-  AlertDialog edit=(AlertDialog)dialog();mark=(CheckBox)text(edit.getWindow().getDecorView(),"可报销");
-  assertTrue(mark.isChecked());mark.toggle();tap(edit.getButton(-1));
+  Dialog edit=dialog();assertFalse(edit instanceof AlertDialog);mark=(CheckBox)text(edit.getWindow().getDecorView(),"可报销");
+  assertTrue(mark.isChecked());mark.toggle();tap(text(edit.getWindow().getDecorView(),"保存"));
   assertEquals(5050,s.load().gross);assertEquals(0,s.load().eligible);
  }
  @Test public void reimbursableSync()throws Exception{
@@ -392,9 +475,9 @@ public class OrderRegression {
  @Test public void widgetDraft(){
   s.addStep=2;s.addAmount="89";s.addNoteText="午饭";s.addCat="餐饮";s.draw();
   s.onNewIntent(new android.content.Intent(QuickWidget.IN));
-  tap(((AlertDialog)dialog()).getButton(-2));assertEquals("89",s.addAmount);assertEquals("午饭",s.addNoteText);
+  tap(text(sheetView(),"继续编辑"));assertEquals("89",s.addAmount);assertEquals("午饭",s.addNoteText);
   s.onNewIntent(new android.content.Intent(QuickWidget.IN));
-  tap(((AlertDialog)dialog()).getButton(-1));assertEquals("收入",s.addType);assertEquals("0",s.addAmount);assertEquals("",s.addNoteText);
+  tap(text(sheetView(),"放弃并新建"));assertEquals("收入",s.addType);assertEquals("0",s.addAmount);assertEquals("",s.addNoteText);
  }
  @Test public void githubUI(){
   s.home(3);tap((View)text(root(),"GitHub 更新").getParent());
@@ -629,7 +712,7 @@ public class OrderRegression {
   tap(text(row,"▲"));assertEquals("餐饮",s.allCats()[0]);
   row=list.getAdapter().getView(list.getCount()-1,row,list);
   assertFalse(text(row,"▼").isEnabled());
-  tap(((AlertDialog)dialog()).getButton(Dialog.BUTTON_NEGATIVE));
+  tap(text(dialog().getWindow().getDecorView(),"完成"));
   assertNotNull(text(dialog().getWindow().getDecorView(),"调整顺序"));
  }
  View grid;View parent;int[] xy=new int[2];long down;

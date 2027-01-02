@@ -23,8 +23,10 @@ public class Main extends BookActivity{
    addAmount="0";addCat=addNoteText="";addDate=Calendar.getInstance();
   };
   if(addStep==2&&(!"0".equals(addAmount)||!addNoteText.isEmpty())){
-   new AlertDialog.Builder(this).setTitle("当前账单还没保存")
-    .setNegativeButton("继续编辑",null).setPositiveButton("放弃并新建",(d,i)->{open.run();draw();}).show();
+   Sheet choice=Sheet.message(this,"当前账单还没保存","新建后将放弃正在编辑的内容。");
+   choice.action("继续编辑",false,null);
+   choice.action("放弃并新建",true,()->{open.run();draw();});
+   choice.dialog.show();
   }else open.run();
  }
  @Override void editionRow(LinearLayout card){
@@ -202,13 +204,10 @@ public class Main extends BookActivity{
   if(a!=88)return;
   try{
    JSONObject p=new JSONObject(data.getStringExtra("pair"));
-   new AlertDialog.Builder(this).setTitle("与这台电脑同步？")
-    .setMessage("请确认二维码来自你自己的电脑。开启后，两端会同步账单、修改和删除记录。\n\n"+p.getJSONArray("hosts").join("、").replace("\"",""))
-    .setNegativeButton("取消",null)
-    .setPositiveButton("确认配对",(dialog,which)->{
+   Sheet.confirm(this,"与这台电脑同步？","请确认二维码来自你自己的电脑。开启后，两端会同步账单、修改和删除记录。\n\n"+p.getJSONArray("hosts").join("、").replace("\"",""),"确认配对",()->{
      if(!storePair(p)){say("配对信息异常，请重试");return;}
      openEdition();send();
-    }).show();
+    });
   }catch(Exception e){say("配对信息异常，请重试");}
  }
 }
