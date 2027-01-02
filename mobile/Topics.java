@@ -167,10 +167,12 @@ final class Topics {
   out.sort((a,b)->Long.compare(meta.optJSONObject(b).optLong("updatedAt"),meta.optJSONObject(a).optLong("updatedAt")));
   return out;
  }
+ static String roleKey(String cat){return "roleCats."+parent(cat);}
+ static boolean supportsRole(Store d,String cat){
+  return isCos(cat)||(!parent(cat).isEmpty()&&d.prefs.getBoolean(roleKey(cat),false));
+ }
  static boolean showRoleRow(Store d,String cat,String selectedRole){
-  if(selectedRole!=null&&!selectedRole.isEmpty())return true;
-  String p=parent(cat);
-  return isCos(p)||"妆造".equals(p)||"摄影".equals(p);
+  return supportsRole(d,cat)||(selectedRole!=null&&!selectedRole.isEmpty());
  }
  static String today(){return java.time.LocalDate.now().toString();}
  static String activeFor(Store d,String date){return today().equals(date)?active(d):"";}
@@ -312,23 +314,20 @@ final class Topics {
   });p.dialog.show();
  }
  void subRow(LinearLayout host,String value,boolean manage,Consumer<String> pick){
-  subRow(host,value,manage,pick,null);
- }
- void subRow(LinearLayout host,String value,boolean manage,Consumer<String> pick,Runnable showRoles){
   host.removeAllViews();String main=parent(value),second=level(value,1);
   if(main.isEmpty())return;
   if(manage){u.space(host,10);host.addView(u.label("子标签",14,SUB,true));}
   Consumer<String> choose=next->{
    if(!manage)pick.accept(next);
-   subRow(host,next,manage,pick,showRoles);
+   subRow(host,next,manage,pick);
   };
-  tagStrip(host,main,value,choose,showRoles);
+  tagStrip(host,main,value,choose);
   if(!second.isEmpty()){
    String path=main+"/"+second;
-   if(!subs(u.db,path).isEmpty()||!level(value,2).isEmpty())tagStrip(host,path,value,choose,null);
+   if(!subs(u.db,path).isEmpty()||!level(value,2).isEmpty())tagStrip(host,path,value,choose);
   }
  }
- void tagStrip(LinearLayout host,String path,String value,Consumer<String> choose,Runnable showRoles){
+ void tagStrip(LinearLayout host,String path,String value,Consumer<String> choose){
   boolean third=path.contains("/");
   String selected=level(value,third?2:1);
   ArrayList<String> values=subs(u.db,path);
@@ -360,20 +359,13 @@ final class Topics {
   }
   TextView plus=pill(values.isEmpty()?"+ 子标签":"+",false,v->subForm(path,"",n->choose.accept(path+"/"+n)));
   plus.setContentDescription("新增子标签");
-  if(showRoles!=null&&!showRoleRow(u.db,path,"")){
-   plus.setContentDescription("新增子标签，长按展开角色");
-   plus.setOnLongClickListener(v->{showRoles.run();return true;});
-  }
   row.addView(plus);
  }
  // 角色子标签行：紧贴子分类下方，横向紧凑排布，支持直接添加/长按编辑，并与活动解耦
  void roleRow(LinearLayout host,String cat,String selectedRole,Consumer<String> pick){
-  roleRow(host,cat,selectedRole,pick,false);
- }
- void roleRow(LinearLayout host,String cat,String selectedRole,Consumer<String> pick,boolean force){
   host.removeAllViews();
   String cur=selectedRole==null?"":selectedRole.trim();
-  if(!force&&!showRoleRow(u.db,cat,cur))return;
+  if(!showRoleRow(u.db,cat,cur))return;
   ArrayList<String> roles=activeRoles(u.db);
   if(!cur.isEmpty()&&!roles.contains(cur))roles.add(0,cur);
   LinearLayout row=strip(host);
@@ -381,7 +373,7 @@ final class Topics {
   Consumer<String> choose=n->{
    String next=n==null?"":n.trim();
    pick.accept(next);
-   roleRow(host,cat,next,pick,force);
+   roleRow(host,cat,next,pick);
   };
   for(String n:roles){
    boolean on=n.equals(cur);
@@ -436,6 +428,10 @@ final class Topics {
   Book(Store d,String name){
    focus=name;meta=metadata(d);
    for(Iterator<String> it=meta.keys();it.hasNext();)totals.put(it.next(),new Total());
+  }
+  boolean hasRoles(){
+   for(String n:totals.keySet())if(!event(n)&&!archived(n))return true;
+   return false;
   }
   boolean event(String n){JSONObject m=meta.optJSONObject(n);return m==null?eventRoles.containsKey(n)||!roleEvents.containsKey(n):!"role".equals(m.optString("kind"));}
   boolean archived(String n){JSONObject m=meta.optJSONObject(n);return m!=null&&m.optBoolean("archived");}
@@ -578,9 +574,6 @@ final class Topics {
   render[0]=()->{
    cards.removeAllViews();
    // 角色区：横向多列流式胶囊
-   LinearLayout rHead=u.layout(true);
-   u.fill(rHead,u.label(archived[0]?"已归档角色":"角色",15,INK,true));
-   cards.addView(rHead);u.space(cards,8);
    FlowWrap roleWrap=new FlowWrap(u,u.dp(8),u.dp(8));
    int rCount=0;
    for(String n:book.sorted()){
@@ -591,15 +584,15 @@ final class Topics {
     chip.setBackground(u.pressFillBg(MINT,MINT_DEEP,16));chip.setTextColor(GREEN_DARK);
     roleWrap.addView(chip);
    }
-   if(!archived[0]){
+   if(rCount>0&&!archived[0]){
     TextView addRole=pill("+ 角色",false,v->roleForm("",n->{if(!n.isEmpty()){p.dialog.dismiss();pick(false,null);}}));
     roleWrap.addView(addRole);
    }
-   if(rCount==0&&archived[0])cards.addView(u.label("暂无已归档角色",13,MUTED,false));
-   else cards.addView(roleWrap,u.size(-1,-2));
-
+   if(rCount>0){
+    cards.addView(u.label(archived[0]?"已归档 Cos 角色":"Cos 角色",15,INK,true));u.space(cards,8);
+    cards.addView(roleWrap,u.size(-1,-2));u.space(cards,16);
+   }
    // 活动区
-   u.space(cards,16);
    LinearLayout eHead=u.layout(true);
    u.fill(eHead,u.label(archived[0]?"已归档活动":"活动",15,INK,true));
    if(!archived[0]){
@@ -652,15 +645,15 @@ final class Topics {
     name.setHint(event[0]?(defaultDateCode.isEmpty()?"活动名称":"留空默认使用日期（如 "+defaultDateCode+"）"):"角色名称");
     for(boolean ev:new boolean[]{false,true}){
      if(ev)u.space(opts,6);
-     TextView t=pill(ev?"单次活动":"角色",event[0]==ev,v->{event[0]=ev;render[0].run();});
+     TextView t=pill(ev?"单次活动":"Cos 角色",event[0]==ev,v->{event[0]=ev;render[0].run();});
      u.fill(opts,t);
     }
    }
-   if(!event[0])return;
+   if(!event[0]||!book.hasRoles())return;
    if(book.eventRoles.containsKey(current)){
     u.space(links,8);links.addView(u.label("随账单关联的角色会自动更新，点选后固定关联。",12,MUTED,false));
    }
-   u.space(links,12);links.addView(u.label("出镜角色 · 可选（多选）",13,SUB,true));u.space(links,8);
+   u.space(links,12);links.addView(u.label("Cos 角色 · 可选（多选）",13,SUB,true));u.space(links,8);
    FlowWrap wrap=new FlowWrap(u,u.dp(8),u.dp(8));
    for(String n:book.sorted())if(!book.event(n)&&!book.archived(n)){
     boolean on=roles.contains(n);
@@ -736,7 +729,7 @@ final class Topics {
    if(at[0]<book.rows.size())rows.addView(u.chip("再看 40 笔",v->{rows.removeView(v);more[0].run();}));
   };more[0].run();
   if(event&&!book.roles(n).isEmpty()){
-   u.space(b,10);b.addView(u.label("出镜角色",13,MUTED,true));u.space(b,6);
+   u.space(b,10);b.addView(u.label("Cos 角色",13,MUTED,true));u.space(b,6);
    FlowWrap roleWrap=new FlowWrap(u,u.dp(8),u.dp(8));
    for(String r:book.roles(n)){
     Total role=book.totals.get(r);
@@ -748,6 +741,6 @@ final class Topics {
    b.addView(roleWrap,u.size(-1,-2));
   }
   p.action("‹ 专题",false,()->pick(false,null));
-  p.action(event?"编辑 / 关联角色":"编辑",true,()->form(book,n,event,todayCode(),this::detail));p.dialog.show();
+  p.action(event&&book.hasRoles()?"编辑 / 关联角色":"编辑",true,()->form(book,n,event,todayCode(),this::detail));p.dialog.show();
  }
 }

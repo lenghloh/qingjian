@@ -50,9 +50,10 @@ for(const upgrade of [true,false]){
  assert.deepEqual(JSON.parse(exported[0].data),edited)
  assert.equal(exported.at(-1).reimbursable,1)
  assert.equal(exported.at(-1).memo,'已在手机保存')
- // A partial batch edit reads the old project, kind and day from the same mirror row.
- const source=db.prepare(sql(screen,'SELECT project,kind,day FROM mirror WHERE id=')).get(11)
+ // A partial batch edit reads the old project, kind, day and category from the same mirror row.
+ const source=db.prepare(sql(screen,'SELECT project,kind,day,category FROM mirror WHERE id=')).get(11)
  assert.equal(source.kind,'支出')
+ assert.equal(source.category,'购物')
  assert.equal(source.project,'')
  assert.equal(source.day,exported.at(-1).day)
  const combined=db.prepare(sql(read('Topics'),'SELECT data FROM entries WHERE')).all(' · ')

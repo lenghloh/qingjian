@@ -100,6 +100,15 @@ try{
   assert.equal(echo.rows[0].reimbursable,true)
   cursor=echo.next
  }
+ // Changes to a Cos role and a date event round-trip separately, including a return to a plain category.
+ for(const [category,project] of [['Cosplay/假发','20240229 · 测试角色'],['交通/公交','20240229']]){
+  assert.equal((await post({id:pcId,op:'edit',project,category},phone,'/edit'))[1].ok,true)
+  const echo=await changes(cursor)
+  assert.equal(echo.rows.length,1)
+  assert.equal(echo.rows[0].category,category)
+  assert.equal(echo.rows[0].project,project)
+  cursor=echo.next
+ }
  assert.equal((await post({id:pcId,op:'edit',project:'',reimbursable:false},phone,'/edit'))[1].ok,true)
  const toggled=await changes(cursor)
  assert.equal(toggled.rows[0].project,'');assert.equal(toggled.rows[0].reimbursable,false)

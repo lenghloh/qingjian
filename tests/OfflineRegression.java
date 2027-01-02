@@ -68,6 +68,20 @@ public class OfflineRegression {
   View row=rows.getAdapter().getView(0,null,rows);
   tap(text(row,"恢复"));assertTrue(Arrays.asList(s.visibleCats(true)).contains("稿费"));
  }
+ @Test public void offlineEntryAndRoleScope()throws Exception{
+  s.addStep=1;s.draw();waitMs(350);
+  assertEquals(300,s.entryMs());assertEquals(220,s.closeMs());
+  TextView cancel=text(s.page,"取消");ViewGroup bar=(ViewGroup)cancel.getParent();
+  assertEquals(3,bar.getChildCount());assertSame(cancel,bar.getChildAt(1));
+  assertNotNull(text(bar.getChildAt(0),"选择截图"));assertNotNull(text(bar.getChildAt(2),"粘贴文字"));
+  assertEquals(bar.getChildAt(0).getWidth(),bar.getChildAt(2).getWidth());
+  Topics.put(s.db,"昔涟",false,java.util.Collections.emptyList(),false);
+  s.addStep=2;
+  for(String cat:new String[]{"餐饮","交通","学习科研","摄影","妆造","Cosplay","cos/假发"}){
+   s.addCat=cat;s.draw();boolean cos=cat.equals("Cosplay")||cat.startsWith("cos/");
+   assertEquals(cos,text(s.col,"+ 角色")!=null);assertEquals(cos,text(s.col,"昔涟")!=null);
+  }
+ }
  @Test public void offlineTopics()throws Exception{
   assertEquals(8,Topics.subs(s.db,"Cosplay").size());
   assertTrue(Topics.subs(s.db,"学习科研/AI").contains("Gemini"));

@@ -26,6 +26,7 @@ final class CategorySheets {
  }
  void categoryForm(String current,boolean incomeDefault,Runnable after){
   boolean editing=current!=null;
+  CheckBox allowRoles=editing&&!Topics.isCos(current)?new CheckBox(ui):null;
   String base=editing?current:"tag";
   String[] key={editing?ui.db.prefs.getString("categoryIcon."+current,""):""};
   int color=editing?ui.catColor(current):GREEN;
@@ -57,6 +58,12 @@ final class CategorySheets {
    input.setText(current);input.setSingleLine();input.setTextSize(16);input.setTextColor(INK);
    input.setBackground(ui.box(SUBTLE,12));input.setPadding(ui.pad,ui.dp(12),ui.pad,ui.dp(12));body.addView(input);
    LinearLayout subs=ui.layout(false);ui.topics.subRow(subs,current,true,null);body.addView(subs);
+   if(allowRoles!=null){
+    allowRoles.setText("启用角色子标签");allowRoles.setTextSize(14);allowRoles.setTextColor(INK);
+    allowRoles.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
+    allowRoles.setMinHeight(ui.dp(46));allowRoles.setChecked(Topics.supportsRole(ui.db,current));
+    body.addView(allowRoles);
+   }
    if(!key[0].isEmpty()){
     TextView reset=ui.chip("恢复默认图标",v->{key[0]="";icon.setArt(base,"",color);});
     ui.space(body,4);body.addView(reset);
@@ -125,6 +132,10 @@ final class CategorySheets {
    }else if(!sideLocked){
     // 编辑自定义分类时换了归属侧：从旧侧移除并加入新侧
     if(ui.customCats(!side[0]).contains(current)&&!ui.customCats(side[0]).contains(current))ui.moveCustomSide(current,side[0]);
+   }
+   if(editing&&!Topics.isCos(name)){
+    if(allowRoles!=null&&allowRoles.isChecked())edit.putBoolean(Topics.roleKey(name),true);
+    else edit.remove(Topics.roleKey(name));
    }
    if(key[0].isEmpty())edit.remove("categoryIcon."+name);else edit.putString("categoryIcon."+name,key[0]);
    edit.apply();dialog.dismiss();after.run();

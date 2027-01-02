@@ -31,9 +31,14 @@ final class EntrySheets {
   TextView catBtn=ui.label("不改  ▾",14,INK,true);
   catBtn.setBackground(ui.pressFillBg(WHITE,0x180d6b5d,12));ui.pressable(catBtn);catBtn.setPadding(ui.dp(10),0,ui.dp(10),0);catBtn.setGravity(Gravity.CENTER_VERTICAL);catBtn.setMinHeight(ui.dp(42));
   LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(0,ui.dp(42),1);clp.leftMargin=ui.dp(8);cr.addView(catBtn,clp);
-  LinearLayout tags=ui.layout(false);
+  Screen.SelectionInfo selection=ui.selectionInfo();
+  LinearLayout tags=ui.layout(false),roles=ui.layout(false);
+  Runnable refreshRoles=()->{
+   if(selection.roles||Topics.supportsRole(ui.db,cat[0]))ui.topics.batchRoles(roles,role[0],n->role[0]=n);
+   else{roles.removeAllViews();role[0]=null;}
+  };
   catBtn.setOnClickListener(v->ui.pickCategory("",income[0],(name,inc)->{
-   cat[0]=name;income[0]=inc;ui.topics.subRow(tags,name,false,n->cat[0]=n);
+   cat[0]=name;income[0]=inc;refreshRoles.run();ui.topics.subRow(tags,name,false,n->cat[0]=n);
    catBtn.setText("  "+name+"  ▾");catBtn.setTextColor(GREEN);
   }));
   body.addView(cr);body.addView(tags);ui.space(body,8);
@@ -43,7 +48,7 @@ final class EntrySheets {
   TextView dateBtn=ui.label("不改  ▾",14,INK,true);
   ui.num(dateBtn);dateBtn.setBackground(ui.pressFillBg(WHITE,0x180d6b5d,12));ui.pressable(dateBtn);dateBtn.setPadding(ui.dp(10),0,ui.dp(10),0);dateBtn.setGravity(Gravity.CENTER_VERTICAL);dateBtn.setMinHeight(ui.dp(42));
   LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(0,ui.dp(42),1);dlp.leftMargin=ui.dp(8);dr.addView(dateBtn,dlp);
-  Calendar common=ui.selectionDate();
+  Calendar common=selection.date;
   Calendar picked=common==null?Calendar.getInstance():common;
   LinearLayout topic=ui.layout(true);
   Runnable refreshEvent=()->ui.topics.chip(topic,project[0],date[0]==null?common:picked,true,n->project[0]=n);
@@ -53,8 +58,7 @@ final class EntrySheets {
    refreshEvent.run();
   }));
   body.addView(dr);ui.space(body,8);
-  LinearLayout roles=ui.layout(false);
-  ui.topics.batchRoles(roles,null,n->role[0]=n);body.addView(roles);
+  refreshRoles.run();body.addView(roles);
   refreshEvent.run();body.addView(topic);
   ScrollView wrap=new ScrollView(ui);wrap.addView(body);
   Sheet panel=new Sheet(ui,"批量修改 "+ui.selected.size()+" 笔",null,wrap);
@@ -187,9 +191,12 @@ final class EntrySheets {
   LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(0,ui.dp(42),1);clp.leftMargin=ui.dp(8);cr.addView(catBtn,clp);
   CheckBox claim=ui.reimbursementBox(e.reimbursable,e.kind);
   LinearLayout subs=ui.layout(false),roles=ui.layout(false),topicRow=ui.layout(true),topicSlot=ui.layout(true);
-  Runnable refreshSubs=()->ui.topics.subRow(subs,sel[0],false,n->{sel[0]=n;fillNoteSlot(noteSlot,note,n,isIncomeKind(selType[0]),true,6);},
-    ()->ui.topics.roleRow(roles,sel[0],role[0],r->role[0]=r,true));
-  Runnable refreshRoles=()->ui.topics.roleRow(roles,sel[0],role[0],r->role[0]=r);
+  Runnable refreshSubs=()->ui.topics.subRow(subs,sel[0],false,n->{sel[0]=n;fillNoteSlot(noteSlot,note,n,isIncomeKind(selType[0]),true,6);});
+  boolean historicalRole=!role[0].isEmpty();
+  Runnable refreshRoles=()->{
+   if(!historicalRole&&!Topics.supportsRole(ui.db,sel[0]))role[0]="";
+   ui.topics.roleRow(roles,sel[0],role[0],r->role[0]=r);
+  };
   refreshSubs.run();refreshRoles.run();ui.topics.chip(topicSlot,event[0],day,false,n->event[0]=n);
   catBtn.setOnClickListener(v->ui.pickCategory(Topics.parent(sel[0]),isIncomeKind(selType[0])||"退款".equals(selType[0]),(name,income)->{
    if(!Topics.parent(sel[0]).equals(name))sel[0]=name;refreshSubs.run();refreshRoles.run();selType[0]=typeFor(name,income,selType[0]);

@@ -881,9 +881,12 @@ abstract class BookActivity extends Screen{
   final EditText memo=new EditText(this);
   refreshNotes[0]=()->fillNoteSlot(draftNoteSlot,memo,selCat[0],isIncomeKind(selKind[0]),false,7);
   LinearLayout subs=layout(false),roles=layout(false),topic=layout(true);
-  Runnable refreshSubs=()->topics.subRow(subs,selCat[0],false,n->{selCat[0]=n;refreshNotes[0].run();},
-    ()->topics.roleRow(roles,selCat[0],role[0],r->role[0]=r,true));
-  Runnable refreshRoles=()->topics.roleRow(roles,selCat[0],role[0],r->role[0]=r);
+  Runnable refreshSubs=()->topics.subRow(subs,selCat[0],false,n->{selCat[0]=n;refreshNotes[0].run();});
+  boolean historicalRole=!role[0].isEmpty();
+  Runnable refreshRoles=()->{
+   if(!historicalRole&&!Topics.supportsRole(db,selCat[0]))role[0]="";
+   topics.roleRow(roles,selCat[0],role[0],r->role[0]=r);
+  };
   refreshSubs.run();refreshRoles.run();topics.chip(topic,event[0],date,false,n->event[0]=n);
   catCard.setOnClickListener(v->pickCategory(Topics.parent(selCat[0]),"收入".equals(selKind[0])||"退款".equals(selKind[0]),(name,income)->{
    if(!Topics.parent(selCat[0]).equals(name))selCat[0]=name;selKind[0]=typeFor(name,income,selKind[0]);
@@ -1104,6 +1107,7 @@ abstract class BookActivity extends Screen{
    String amt=String.format(Locale.US,"%.2f",Double.parseDouble(raw));long cents=Store.cents(amt);
    if(cents<=0)throw new Exception();
    String id=UUID.randomUUID().toString();
+   if(!Topics.supportsRole(db,cat))addRole="";
    JSONObject o=new JSONObject().put("date",fmt("yyyy-MM-dd",day.getTime())).put("time",fmt("HH:mm:ss",day.getTime())).put("merchant",note.isEmpty()?cat:note).put("category",cat).put("type",type).put("amount",amt).put("cents",cents).put("channel","手动记账").put("reimbursable","支出".equals(type)&&addReimbursable).put("project",chosenProject(day)).put("note",note).put("ref",id);
    db.insertLocal(id,o);
    addProject=null;addRole="";clearSubpages();clearSelection();addStep=0;addReimbursable=false;addNoteText="";addAmount="0";if(tab!=CALENDAR)tab=0;filter="";query="";flow=tab==CALENDAR?"all":"out";limit=40;month=(Calendar)day.clone();

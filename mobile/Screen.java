@@ -195,47 +195,80 @@ abstract class Screen extends Activity{
  void hideSoft(){try{InputMethodManager im=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(im!=null&&getCurrentFocus()!=null)im.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(),0);}catch(Exception ignored){}}
  // Keep the previous page only while the circular transition is visible.
  static final class EntryPage extends LinearLayout{
+  static final TimeInterpolator EXPAND=new PathInterpolator(.22f,1f,.36f,1f);
   final Path mask=new Path();
-  float xRatio,yRatio,progress=1;
-  EntryPage(Context context){super(context);setOrientation(VERTICAL);setClickable(true);}
-  // progress is elapsed time, so even an interrupted reveal retraces the same curve.
-  static final float SMALL=.065f;
-  float first=.1f,last=.2f;
-  boolean staging;
-  @Override public boolean dispatchTouchEvent(MotionEvent e){
-   return staging||super.dispatchTouchEvent(e);
+  final Paint rim=new Paint(Paint.ANTI_ALIAS_FLAG);
+  final float bubble;
+  Drawable barBackground;
+  float xRatio,yRatio,progress=1,first=POP_MS/(float)DEFAULT_MS;
+  float targetX,targetY,closeScale;
+  boolean staging,following;
+  EntryPage(Context context){
+   super(context);setOrientation(VERTICAL);setClickable(true);
+   float density=getResources().getDisplayMetrics().density;
+   bubble=60*density;rim.setStrokeWidth(1.2f*density);
+   rim.setStyle(Paint.Style.STROKE);rim.setColor(Icons.blend(LIME,WHITE,.35f));
   }
-  // Match the slopes at both boundaries, even when a phase is very short.
-  static float radiusFraction(float t,float first,float last){
+  // Sample the pointer once per frame. A release keeps the last painted center.
+  final Runnable followFrame=new Runnable(){
+   public void run(){
+    float dx=targetX-xRatio,dy=targetY-yRatio;
+    following=Math.abs(dx)*getWidth()+Math.abs(dy)*getHeight()>.5f;
+    xRatio+=dx*(following?.48f:1);yRatio+=dy*(following?.48f:1);
+    invalidate();
+    if(following)postOnAnimation(this);
+   }
+  };
+  void follow(float x,float y){
+   targetX=x;targetY=y;
+   if(!following){following=true;postOnAnimation(followFrame);}
+  }
+  void freeze(){removeCallbacks(followFrame);following=false;}
+  @Override public boolean dispatchTouchEvent(MotionEvent e){
+   if(staging||visibleFraction()<.85f)return true;
+   return super.dispatchTouchEvent(e);
+  }
+  static float radiusFraction(float t,float first,float small){
    if(t<=0)return 0;
    if(t>=1)return 1;
-   float middle=1-first-last;
-   float slope=Math.min((.5f-SMALL)/middle,Math.min(SMALL/first,.5f/last));
    if(t<first){
     float u=t/first;
-    return slope*t+(SMALL-slope*first)*u*(2-u);
+    return Math.min(1,small*(1-(1-u)*(1-u)*(1-1.75f*u)));
    }
-   if(t<=1-last){
-    float u=(t-first)/middle;
-    return SMALL+slope*(t-first)+(.5f-SMALL-slope*middle)*u*u*(3-2*u);
-   }
-   float u=(t-(1-last))/last;
-   float start=slope*last;
-   return .5f+u*(start+u*((1.15f-2*start)+(start-.65f)*u));
+   return small+(1-small)*EXPAND.getInterpolation((t-first)/(1-first));
   }
   static float radius(float x,float y,int w,int h){
    return (float)Math.hypot(Math.max(x,w-x),Math.max(y,h-y));
   }
+  float reach(){return radius(xRatio*getWidth(),yRatio*getHeight(),getWidth(),getHeight());}
+  float visibleFraction(){
+   if(closeScale>0)return Math.min(1,progress*closeScale);
+   return radiusFraction(progress,first,Math.min(1,bubble/Math.max(1,reach())));
+  }
+  void setProgress(float t){
+   progress=t;
+   float visible=visibleFraction();
+   if(getBackground()!=null)getBackground().setAlpha(217+Math.round(38*visible));
+   // Let the page tint show through the otherwise solid bar inside the bubble.
+   if(barBackground!=null)barBackground.setAlpha(Math.round(255*visible));
+   invalidate();
+  }
+  @Override public boolean isOpaque(){return progress>=1&&super.isOpaque();}
+  @Override protected void dispatchDraw(Canvas c){
+   if(progress>=1){super.dispatchDraw(c);return;}
+   int save=c.save();float scale=.94f+.06f*visibleFraction();
+   c.scale(scale,scale,xRatio*getWidth(),yRatio*getHeight());
+   super.dispatchDraw(c);c.restoreToCount(save);
+  }
   @Override public void draw(Canvas canvas){
    if(progress>=1){super.draw(canvas);return;}
    if(progress<=0)return;
-   int w=getWidth(),h=getHeight();
-   float x=xRatio*w,y=yRatio*h;
-   float r=radiusFraction(progress,first,last)*radius(x,y,w,h);
+   float x=xRatio*getWidth(),y=yRatio*getHeight(),fraction=visibleFraction(),r=fraction*reach();
    mask.rewind();mask.addCircle(x,y,r,Path.Direction.CW);
    int save=canvas.save();canvas.clipPath(mask);
-   super.draw(canvas);
-   canvas.restoreToCount(save);
+   super.draw(canvas);canvas.restoreToCount(save);
+   rim.setAlpha(Math.round(170*(1-fraction)));
+   canvas.drawCircle(x,y,r,rim);
   }
  }
  EntryPage page;
@@ -244,99 +277,56 @@ abstract class Screen extends Activity{
  float originX,originY;
  int returnPosition,returnOffset,returnScroll;
  ScrollView settingsScroll;
- static final int MIN_MS=200,STEP_MS=50,MAX_MS=1500;
- // Keep the existing opening duration when upgrading from separate controls.
+ static final int MIN_MS=160,STEP_MS=20,MAX_MS=600,DEFAULT_MS=300,POP_MS=55;
  static final String ENTRY_MS="entry.openMs";
  int entryMs(){
-  return Math.max(MIN_MS,Math.min(MAX_MS,db.prefs.getInt(ENTRY_MS,600)));
+  int ms=Math.max(MIN_MS,Math.min(MAX_MS,db.prefs.getInt(ENTRY_MS,DEFAULT_MS)));
+  return Math.round(ms/(float)STEP_MS)*STEP_MS;
  }
- static final String FIRST="entry.firstPct",LAST="entry.lastPct";
- int[] phaseSplit(){
-  int a=db.prefs.getInt(FIRST,10),c=db.prefs.getInt(LAST,20);
-  if(a<5||c<5||a>90||c>90||a+c>95)return new int[]{10,70,20};
-  return new int[]{a,100-a-c,c};
- }
- // Adjust the middle phase first when moving either end, so both ends can be set precisely.
- static void redistribute(int[] parts,int i,int pct){
-  int balance=i==1?2:1,keep=3-i-balance;
-  parts[i]=pct;parts[keep]=Math.min(parts[keep],95-pct);parts[balance]=100-pct-parts[keep];
- }
- class MotionControls implements SeekBar.OnSeekBarChangeListener{
-  final String[] titles={"总时长","快速起步","缓慢展开","加速铺满"};
-  final SeekBar[] bars=new SeekBar[4];
-  final TextView[] values=new TextView[4];
-  final int[] parts=phaseSplit();
-  int ms=entryMs();
-  boolean changing,tracking;
-  int[] baseline;
-  MotionControls(LinearLayout card){
-   ColorStateList tint=ColorStateList.valueOf(GREEN);
-   for(int i=0;i<4;i++){
-    LinearLayout row=layout(true);fill(row,label(titles[i],i==0?16:14,INK,true));
-    values[i]=num(label("",14,GREEN,true));row.addView(values[i]);card.addView(row);
-    SeekBar b=bars[i]=new SeekBar(Screen.this);
-    b.setMax(i==0?(MAX_MS-MIN_MS)/STEP_MS:85);
-    b.setThumbTintList(tint);b.setProgressTintList(tint);
-    b.setOnSeekBarChangeListener(this);card.addView(b,size(-1,dp(48)));
-    if(i==0){
-     card.addView(label("分段占比合计 100%，拖动时自动调整其余阶段。",13,SUB,false));
-     space(card,16);
-    }
-   }
-   render();
-  }
-  void render(){
-   changing=true;
-   int used=0,pct=0;
-   for(int i=0;i<4;i++){
-    int n=i==0?ms:parts[i-1];
-    if(i>0)pct+=n;
-    int time=i==0?ms:Math.round(ms*pct/100f)-used;
-    if(i>0)used+=time;
-    String text=(i==0?"":n+"%  ·  ")+time+" 毫秒";
-    values[i].setText(text);bars[i].setContentDescription(titles[i]+"，"+text);
-    bars[i].setProgress(i==0?(ms-MIN_MS)/STEP_MS:n-5);
-   }
-   changing=false;
-  }
-  void save(){
-   db.prefs.edit().putInt(ENTRY_MS,ms).putInt(FIRST,parts[0]).putInt(LAST,parts[2]).apply();
-  }
-  public void onStartTrackingTouch(SeekBar b){tracking=true;baseline=parts.clone();}
-  public void onStopTrackingTouch(SeekBar b){tracking=false;baseline=null;save();}
-  public void onProgressChanged(SeekBar b,int progress,boolean user){
-   if(changing)return;
-   if(b==bars[0])ms=MIN_MS+progress*STEP_MS;
-   else{
-    if(baseline!=null)System.arraycopy(baseline,0,parts,0,3);
-    redistribute(parts,b==bars[1]?0:b==bars[2]?1:2,progress+5);
-   }
-   render();if(!tracking)save();
-  }
- }
+ int closeMs(){return Math.round(entryMs()*11/15f);}
  void motionSettings(LinearLayout root){
-  LinearLayout card=layout(false);card.setBackground(cardBg(22));card.setPadding(pad,pad,pad,dp(8));
+  LinearLayout card=layout(false);card.setBackground(cardBg(22));card.setPadding(pad,pad,pad,pad);
   LinearLayout row=layout(true);fill(row,label("动画时长",18,INK,true));
   row.addView(chip("恢复默认",v->{
-   db.prefs.edit().remove(ENTRY_MS).remove(FIRST).remove(LAST).remove("entry.closeMs").apply();draw();
+   db.prefs.edit().remove(ENTRY_MS).remove("entry.firstPct").remove("entry.lastPct").remove("entry.closeMs").apply();draw();
   }));
-  card.addView(row);space(card,16);new MotionControls(card);
-  col.addView(card);space(col,16);
-  txt("记一笔预览",17);
-  txt(animEnabled()?"按住「记一笔」透过小圆查看记账页，松手继续展开，滑出按钮则取消。预览不会记账。":"系统动画已关闭，切换页面时会跳过动画。",14);
-  motionAction(root,false);
- }
- void motionAction(LinearLayout root,boolean cancel){
-  LinearLayout bar=layout(true);bar.setGravity(Gravity.CENTER);bar.setPadding(pad,dp(10),pad,dp(10));bar.setBackgroundColor(WHITE);
-  TextView action=label(cancel?"取消":"记一笔",16,cancel?GREEN:WHITE,true);
-  action.setGravity(Gravity.CENTER);action.setBackground(pressFillBg(cancel?MINT:GREEN,0x22ffffff,18));
-  if(cancel){action.setOnClickListener(v->cancelEntry());pressable(action);}
-  else bindEntry(action);
-  bar.addView(action,size(dp(152),dp(52)));root.addView(bar,size(-1,-2));
+  card.addView(row);space(card,16);row=layout(true);fill(row,label("展开总时长",15,INK,true));
+  TextView value=num(label("",14,GREEN,true));row.addView(value);card.addView(row);
+  SeekBar bar=new SeekBar(this);bar.setMax((MAX_MS-MIN_MS)/STEP_MS);
+  ColorStateList tint=ColorStateList.valueOf(GREEN);bar.setThumbTintList(tint);bar.setProgressTintList(tint);
+  bar.setProgress((entryMs()-MIN_MS)/STEP_MS);
+  Runnable render=()->{
+   int ms=MIN_MS+bar.getProgress()*STEP_MS;
+   value.setText(ms+" 毫秒");bar.setContentDescription("展开总时长，"+ms+" 毫秒");
+  };
+  render.run();
+  bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   public void onStartTrackingTouch(SeekBar b){}
+   public void onStopTrackingTouch(SeekBar b){}
+   public void onProgressChanged(SeekBar b,int progress,boolean user){
+    render.run();db.prefs.edit().putInt(ENTRY_MS,MIN_MS+progress*STEP_MS).apply();
+   }
+  });
+  card.addView(bar,size(-1,dp(48)));
+  card.addView(label("160 至 600 毫秒，每档 20 毫秒。按下时小圆约 55 毫秒成形，收回比展开更快。",13,SUB,false));
+  col.addView(card);space(col,16);txt("记一笔预览",17);
+  txt(animEnabled()?"按住下方按钮，轻移可预览，松手展开，滑出取消。预览不会记账。":"系统动画已关闭，切换页面时会跳过动画。",14);
+  LinearLayout nav=bottomBar(root);fill(nav,new View(this));
+  TextView action=label("记一笔",15,WHITE,true);
+  action.setGravity(Gravity.CENTER);action.setBackground(pressFillBg(GREEN,0x22ffffff,18));
+  bindEntry(action);fill(nav,action);fill(nav,new View(this));
  }
  void applyInsets(LinearLayout root){
   root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
   root.requestApplyInsets();
+ }
+ void disablePreviewActions(View view){
+  if(view.isClickable()){view.setOnClickListener(null);view.setClickable(false);}
+  if(view.isLongClickable()){view.setOnLongClickListener(null);view.setLongClickable(false);}
+  if(view instanceof ViewGroup){
+   ViewGroup group=(ViewGroup)view;
+   for(int i=0;i<group.getChildCount();i++)disablePreviewActions(group.getChildAt(i));
+  }
  }
  void entryContent(LinearLayout root,boolean switched){
    LinearLayout head=layout(true);head.setPadding(dp(19),dp(14),pad,dp(10));root.addView(head);
@@ -361,11 +351,14 @@ abstract class Screen extends Activity{
     // Keep the real category layout, with no input path to an actual transaction.
     sc.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
     sc.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-    categoryPicker(sc);
-    motionAction(root,true);return;
+    categoryPicker(sc);disablePreviewActions(col);
+    addActions(root);return;
    }
    if(addStep==1)categoryPicker(sc);else{sc.setFillViewport(true);amountEntry(root);}
-   if(switched)enterAnim(col);
+   if(switched&&addStep==2&&animEnabled()){
+    col.setAlpha(.7f);col.setTranslationY(dp(6));
+    col.animate().alpha(1).translationY(0).setDuration(145).setInterpolator(EASE_OUT).start();
+   }else if(switched)enterAnim(col);
    addActions(root);
  }
  // Stage the real page above the touch target. Commit it only on release.
@@ -373,14 +366,18 @@ abstract class Screen extends Activity{
  View heldButton;
  EntryPage staged;
  LinearLayout stagedCol;
+ float pressX,pressY,startX,startY;
  final PointF touchOrigin=new PointF(-1,-1);
+ void inheritInsets(EntryPage next,EntryPage source){
+  if(source!=null)next.setPadding(source.getPaddingLeft(),source.getPaddingTop(),source.getPaddingRight(),source.getPaddingBottom());
+ }
  void stageEntry(){
   EntryPage next=new EntryPage(this);
   int[] pos=new int[2];page.getLocationOnScreen(pos);
   next.xRatio=(touchOrigin.x-pos[0])/page.getWidth();
   next.yRatio=(touchOrigin.y-pos[1])/page.getHeight();
-  int[] split=phaseSplit();next.first=split[0]/100f;next.last=split[2]/100f;
-  next.progress=0;next.staging=true;next.setBackgroundColor(BG);
+  next.first=POP_MS/(float)entryMs();next.staging=true;
+  next.setBackgroundColor(BG);inheritInsets(next,page);next.setProgress(0);
   next.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
   next.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
   LinearLayout oldCol=col;String oldType=addType;Calendar oldDate=addDate;
@@ -391,7 +388,7 @@ abstract class Screen extends Activity{
   staged=next;
   ((ViewGroup)page.getParent()).addView(next,new ViewGroup.LayoutParams(-1,-1));
   applyInsets(next);
-  animatePress(next,next.first,Math.round(entryMs()*next.first));
+  animatePress(next,next.first,POP_MS);
  }
  void discardStage(){
   if(staged!=null&&staged.getParent() instanceof ViewGroup)((ViewGroup)staged.getParent()).removeView(staged);
@@ -401,13 +398,15 @@ abstract class Screen extends Activity{
   heldButton=null;touchOrigin.set(-1,-1);
   if(pressAnimator!=null){ValueAnimator a=pressAnimator;pressAnimator=null;a.cancel();}
   if(staged==null)return;
+  staged.freeze();
   if(!retract||!animEnabled()||staged.progress<=0){discardStage();return;}
-  animatePress(staged,0,Math.min(140,Math.round(entryMs()*staged.progress)));
+  staged.closeScale=staged.visibleFraction()/staged.progress;
+  animatePress(staged,0,105);
  }
  void animatePress(EntryPage surface,float target,int ms){
   ValueAnimator a=ValueAnimator.ofFloat(surface.progress,target);
-  pressAnimator=a;a.setDuration(Math.max(1,ms));a.setInterpolator(new LinearInterpolator());
-  a.addUpdateListener(v->{surface.progress=(Float)v.getAnimatedValue();surface.invalidate();});
+  pressAnimator=a;a.setDuration(Math.max(1,ms));a.setInterpolator(target==0?EASE_OUT:new LinearInterpolator());
+  a.addUpdateListener(v->surface.setProgress((Float)v.getAnimatedValue()));
   a.addListener(new AnimatorListenerAdapter(){
    @Override public void onAnimationEnd(Animator v){
     if(pressAnimator!=v)return;
@@ -420,7 +419,7 @@ abstract class Screen extends Activity{
  Calendar entryDate(){return tab==CALENDAR?DayBook.forEntry(month,Calendar.getInstance()):Calendar.getInstance();}
  @Override protected void onPause(){
   if(currentList instanceof MonthList)((MonthList)currentList).resetPull();
-  stopPress(false);super.onPause();
+  stopPress(false);if(reveal!=null)reveal.end();super.onPause();
  }
  void bindEntry(View button){
   button.setOnClickListener(v->openEntry(v,touchOrigin));
@@ -429,12 +428,18 @@ abstract class Screen extends Activity{
    if(action==MotionEvent.ACTION_DOWN){
     stopPress(false);
     if(addStep!=0||closingEntry)return true;
+    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
     heldButton=v;touchOrigin.set(e.getRawX(),e.getRawY());
-    if(animEnabled()&&page.isAttachedToWindow()&&page.getWidth()>0&&page.getHeight()>0)stageEntry();
+    if(animEnabled()&&page.isAttachedToWindow()&&page.getWidth()>0&&page.getHeight()>0){
+     stageEntry();pressX=e.getX();pressY=e.getY();startX=staged.xRatio;startY=staged.yRatio;
+    }
    }else if(heldButton==v){
     if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||
        e.getX()<0||e.getX()>=v.getWidth()||e.getY()<0||e.getY()>=v.getHeight()){
      stopPress(true);
+    }else if(action==MotionEvent.ACTION_MOVE&&staged!=null){
+     staged.follow(startX+(e.getX()-pressX)/page.getWidth(),
+                   startY+(e.getY()-pressY)/page.getHeight());
     }else if(action==MotionEvent.ACTION_UP)v.performClick();
    }
    return true;
@@ -449,6 +454,9 @@ abstract class Screen extends Activity{
   press.set(-1,-1);
   originX=page.getWidth()>0?Math.max(0,Math.min(1,(x-pos[0])/page.getWidth())):.5f;
   originY=page.getHeight()>0?Math.max(0,Math.min(1,(y-pos[1])/page.getHeight())):.94f;
+  if(staged!=null&&heldButton==button){
+   staged.freeze();originX=staged.xRatio;originY=staged.yRatio;
+  }
   returnPosition=returnOffset=returnScroll=0;
   if(currentList!=null&&currentList.getChildCount()>0){
    returnPosition=currentList.getFirstVisiblePosition();
@@ -461,7 +469,8 @@ abstract class Screen extends Activity{
  }
  void cancelEntry(){
   if(addStep==0)return;
-  hideSoft();addStep=0;drawPage(fromNav?-1:0);
+  int direction=fromNav&&addStep==1?-1:0;
+  hideSoft();addStep=0;drawPage(direction,fromNav);
  }
  @Override public boolean dispatchTouchEvent(MotionEvent event){
   if(heldButton!=null&&event.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN)stopPress(true);
@@ -473,7 +482,8 @@ abstract class Screen extends Activity{
   ScrollView restored=settingsScroll;
   if(y>0&&restored!=null)restored.post(()->restored.scrollTo(0,y));
  }
- void drawPage(int direction){
+ void drawPage(int direction){drawPage(direction,direction<0);}
+ void drawPage(int direction,boolean restore){
   EntryPage previous=page;
   EntryPage ready=direction>0&&heldButton!=null&&animEnabled()?staged:null;
   if(ready!=null){
@@ -489,35 +499,37 @@ abstract class Screen extends Activity{
   boolean animate=direction!=0&&animEnabled()&&previous!=null&&previous.isAttachedToWindow()
     &&previous.getWidth()>0&&previous.getHeight()>0&&(direction>0||initial>0);
   page=ready!=null?ready:new EntryPage(this);
-  if(ready==null)page.setBackgroundColor(BG);
+  if(ready==null){page.setBackgroundColor(BG);inheritInsets(page,previous);}
   if(!animate){page.progress=1;setContentView(page);}
   else{
    ViewGroup host=(ViewGroup)previous.getParent();
    if(ready==null)host.addView(page,direction>0?host.getChildCount():host.indexOfChild(previous),
      new ViewGroup.LayoutParams(-1,-1));
    EntryPage surface=direction>0?page:previous;
-   int[] split=phaseSplit();
-   surface.first=split[0]/100f;surface.last=split[2]/100f;
-   surface.xRatio=originX;surface.yRatio=originY;surface.progress=initial;
+   surface.first=POP_MS/(float)entryMs();
+   surface.xRatio=originX;surface.yRatio=originY;surface.setProgress(initial);
    closingEntry=direction<0;
-   ValueAnimator anim=ValueAnimator.ofFloat(initial,direction>0?1f:0f);
+   // Closing interpolates the actual visible radius, including mid-open cancellation.
+   float visible=surface.visibleFraction();
+   if(closingEntry)surface.closeScale=visible/initial;
+   ValueAnimator anim=ValueAnimator.ofFloat(initial,closingEntry?0f:1f);
    reveal=anim;
-   anim.setDuration(Math.max(1,Math.round(entryMs()*(direction>0?1-initial:initial))));
-   anim.setInterpolator(new LinearInterpolator());
-   anim.addUpdateListener(v->{surface.progress=(Float)v.getAnimatedValue();surface.invalidate();});
+   anim.setDuration(Math.max(1,Math.round(closingEntry?closeMs()*visible:entryMs()*(1-initial))));
+   anim.setInterpolator(closingEntry?new PathInterpolator(.4f,0,.6f,1):new LinearInterpolator());
+   anim.addUpdateListener(v->surface.setProgress((Float)v.getAnimatedValue()));
    anim.addListener(new AnimatorListenerAdapter(){
     @Override public void onAnimationEnd(Animator a){
      if(reveal!=a)return;
      reveal=null;closingEntry=false;
      if(previous.getParent()==host)host.removeView(previous);
-     surface.progress=1;surface.invalidate();
+     surface.closeScale=0;surface.setProgress(1);
     }
    });
   }
   settingsScroll=null;
   if(ready==null)populatePage(page,direction!=0);
   else{currentList=null;lastScreenKey=screenKey();}
-  if(direction<0){
+  if(restore){
    if(currentList!=null)currentList.setSelectionFromTop(returnPosition,returnOffset-currentList.getListPaddingTop());
    if(settingsScroll!=null){
     ScrollView scroll=settingsScroll;int y=returnScroll;
@@ -577,8 +589,7 @@ abstract class Screen extends Activity{
    if(detailPage){settingsScroll=sc;m().editionSettings();if(switched)enterAnim(col);return;}
    settingsScroll=sc;m().settings();if(switched)enterAnim(col);
   }
-  View navLine=new View(this);navLine.setBackgroundColor(LINE);root.addView(navLine,size(-1,Math.max(1,dp(1))));
-  LinearLayout nav=layout(true);nav.setBackgroundColor(WHITE);nav.setPadding(dp(6),dp(6),dp(6),dp(7));elevate(nav,4f);
+  LinearLayout nav=bottomBar(root);
   for(int k:new int[]{0,CALENDAR,-1,1,3}){
    if(k==-1){
     LinearLayout slot=layout(false);slot.setGravity(Gravity.CENTER);slot.setMinimumHeight(dp(52));
@@ -599,29 +610,50 @@ abstract class Screen extends Activity{
    slot.setContentDescription(names[k]);slot.setSelected(active);slot.setOnClickListener(v->{if(tab==k&&selecting){clearSelection();draw();}else if(tab!=k||editionPage||motionPage||!query.isEmpty()||!filter.isEmpty())home(k);});
    pressable(slot);fill(nav,slot);
   }
-  root.addView(nav,size(-1,-2));
+ }
+ // Reserve exactly one fifth for the center hit target on both bars. Round the paired
+ // side widths first, leaving even the last odd pixel on the center line.
+ LinearLayout bottomBar(LinearLayout root){
+  View divider=new View(this);divider.setBackgroundColor(LINE);root.addView(divider,size(-1,Math.max(1,dp(1))));
+  int height=Math.max(dp(52),dp(33)+(int)Math.ceil(15*getResources().getDisplayMetrics().scaledDensity));
+  LinearLayout bar=new LinearLayout(this){
+   @Override protected void onMeasure(int ws,int hs){
+    int count=getChildCount(),inner=MeasureSpec.getSize(ws)-getPaddingLeft()-getPaddingRight();
+    for(int i=0;i<count;i++){
+     LayoutParams lp=(LayoutParams)getChildAt(i).getLayoutParams();
+     lp.height=height;
+     if(i==count/2){
+      lp.weight=0;lp.width=Math.max(0,inner-4*Math.round(inner/5f));
+      lp.leftMargin=lp.rightMargin=count==3?dp(6):0;
+     }
+    }
+    super.onMeasure(ws,hs);
+   }
+  };
+  bar.setOrientation(LinearLayout.HORIZONTAL);bar.setGravity(Gravity.CENTER_VERTICAL);bar.setBaselineAligned(false);
+  bar.setBackgroundColor(WHITE);bar.setPadding(dp(6),dp(6),dp(6),dp(7));elevate(bar,4f);
+  if(root instanceof EntryPage)((EntryPage)root).barBackground=bar.getBackground();
+  root.addView(bar,size(-1,height+dp(6)+dp(7)));return bar;
  }
  // ================= 记一笔：分类宫格 → 金额/备注 =================
  // 固定在滚动内容下方，根布局负责避让系统手势区。
  void addActions(LinearLayout root){
+  if(addStep==1){
+   LinearLayout bar=bottomBar(root);boolean preview=motionPage&&tab==3;
+   fill(bar,importButton("识别","选择截图",preview||m().ocrBusy?null:v->m().selectImage()));
+   TextView cancel=label("取消",15,SUB,true);cancel.setGravity(Gravity.CENTER);
+   cancel.setBackground(pressFillBg(SUBTLE,0x180d6b5d,15));
+   cancel.setOnClickListener(v->cancelEntry());pressable(cancel);fill(bar,cancel);
+   fill(bar,importButton("粘贴","粘贴文字",preview?null:v->m().pasteText()));return;
+  }
   View div=new View(this);div.setBackgroundColor(LINE);root.addView(div,size(-1,Math.max(1,dp(1))));
   LinearLayout bar=layout(true);bar.setPadding(dp(12),dp(10),dp(12),dp(10));bar.setBackgroundColor(WHITE);elevate(bar,4f);
-  if(addStep==1){
-   LinearLayout image=importButton("识别",m().ocrBusy?"处理中…":"选择截图",v->m().selectImage());
-   image.setEnabled(!m().ocrBusy);fill(bar,image);space(bar,8);
-   TextView cancel=label("取消",15,SUB,true);cancel.setGravity(Gravity.CENTER);cancel.setMinHeight(dp(50));
-   cancel.setBackground(pressFillBg(SUBTLE,0x180d6b5d,15));
-   cancel.setOnClickListener(v->cancelEntry());pressable(cancel);bar.addView(cancel,size(dp(64),-2));
-   space(bar,8);
-   fill(bar,importButton("粘贴","粘贴文字",v->m().pasteText()));
-  }else{
-   TextView change=chip("重选分类",v->{hideSoft();addStep=1;draw();});
-   change.setBackground(pressFillBg(MINT,0x220d6b5d,15));change.setMinHeight(dp(52));bar.addView(change);space(bar,10);
-   TextView save=label("记下这笔",16,WHITE,true);save.setGravity(Gravity.CENTER);save.setBackground(pressFillBg(GREEN,0x33ffffff,15));elevate(save,2f);save.setMinHeight(dp(52));
-   save.setOnClickListener(v->{hideSoft();addNoteText=addNote.getText().toString();
-    m().saveQuick(addType,addCat,addAmount,addNoteText.trim(),addDate);});
-   pressable(save);fill(bar,save);
-  }
+  TextView change=chip("重选分类",v->{hideSoft();addStep=1;draw();});
+  change.setBackground(pressFillBg(MINT,0x220d6b5d,15));change.setMinHeight(dp(52));bar.addView(change);space(bar,10);
+  TextView save=label("记下这笔",16,WHITE,true);save.setGravity(Gravity.CENTER);save.setBackground(pressFillBg(GREEN,0x33ffffff,15));elevate(save,2f);save.setMinHeight(dp(52));
+  save.setOnClickListener(v->{hideSoft();addNoteText=addNote.getText().toString();
+   m().saveQuick(addType,addCat,addAmount,addNoteText.trim(),addDate);});
+  pressable(save);fill(bar,save);
   root.addView(bar,size(-1,-2));
  }
  void categoryPicker(ScrollView viewport){
@@ -650,9 +682,14 @@ abstract class Screen extends Activity{
  }
  LinearLayout importButton(String icon,String text,View.OnClickListener action){
   LinearLayout row=layout(true);row.setBackground(pressFillBg(MINT,0x220d6b5d,15));row.setGravity(Gravity.CENTER);
-  row.setMinimumHeight(dp(50));row.addView(new Icons.Glyph(this,icon,GREEN),size(dp(19),dp(19)));space(row,6);
-  TextView caption=label(text,14,GREEN,true);caption.setSingleLine();caption.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,2);
-  row.addView(caption);row.setOnClickListener(action);pressable(row);row.setContentDescription(text);
+  row.setPadding(dp(8),0,dp(8),0);row.setMinimumHeight(dp(50));
+  TextView caption=label(text,14,GREEN,true);fit(caption);
+  if(caption.getPaint().measureText(text)+dp(40)<=getResources().getDisplayMetrics().widthPixels*.36f){
+   row.addView(new Icons.Glyph(this,icon,GREEN),size(dp(19),dp(19)));space(row,5);
+  }
+  row.addView(caption);row.setContentDescription(text);
+  if(action!=null){row.setOnClickListener(action);pressable(row);}
+  else{row.setEnabled(false);row.setAlpha(.48f);}
   return row;
  }
  Calendar calendarFor(String date){
@@ -731,6 +768,7 @@ abstract class Screen extends Activity{
   pressable(top);return top;
  }
  void amountEntry(LinearLayout root){
+  if(!Topics.supportsRole(db,addCat))addRole="";
   boolean income="收入".equals(addType),small=compactEntry();
   if(small)col.setPadding(pad,0,pad,dp(6));
   LinearLayout panel=layout(false);panel.setBackground(box(WHITE,23));
@@ -746,7 +784,7 @@ abstract class Screen extends Activity{
   FrameLayout notes=new FrameLayout(this);
   LinearLayout subRow=layout(false),roleRow=layout(false);topics.subRow(subRow,addCat,false,n->{
    addCat=n;fillNoteSlot(notes,addNote,n,income,true,0);
-  },()->topics.roleRow(roleRow,addCat,addRole,r->addRole=r,true));panel.addView(subRow);
+  });panel.addView(subRow);
   topics.roleRow(roleRow,addCat,addRole,r->addRole=r);panel.addView(roleRow);
   LinearLayout note=layout(true);note.addView(new Icons.Glyph(this,"pencil",GREEN),size(dp(19),dp(19)));space(note,9);
   addNote=new EditText(this);addNote.setHint("添加备注");addNote.setContentDescription("备注");addNote.setText(addNoteText);
@@ -1305,37 +1343,62 @@ abstract class Screen extends Activity{
   Sheet.confirm(this,"删除选中的 "+selected.size()+" 笔账单？",m().deletionWarning(false),"删除",this::performBatchDelete);
  }
  // Find a shared date without reading every bill or exceeding SQLite's bind limit.
- Calendar selectionDate(){
-  String day=null;
+ static final class SelectionInfo{
+  Calendar date;boolean roles;
+ }
+ SelectionInfo selectionInfo(){
+  SelectionInfo info=new SelectionInfo();
+  String day=null;boolean mixed=false,scanned=false;
+  JSONObject meta=Topics.metadata(db);
   for(boolean local:new boolean[]{true,false}){
    List<String> ids=new ArrayList<>();
    String prefix=local?"L:":"#";
    for(String key:selected)if(key.startsWith(prefix))ids.add(key.substring(prefix.length()));
    for(int i=0;i<ids.size();i+=500){
     List<String> chunk=ids.subList(i,Math.min(i+500,ids.size()));
-    String sql="SELECT DISTINCT day FROM "+(local?"entries WHERE "+Store.LOCAL_ROWS+" AND ":"mirror WHERE ")+
-      "id IN ("+TextUtils.join(",",Collections.nCopies(chunk.size(),"?"))+") LIMIT 2";
+    String sql=(local?"SELECT day,data FROM entries WHERE "+Store.LOCAL_ROWS+" AND ":"SELECT day,category,project FROM mirror WHERE ")+
+      "id IN ("+TextUtils.join(",",Collections.nCopies(chunk.size(),"?"))+")";
     try(Cursor c=db.getReadableDatabase().rawQuery(sql,chunk.toArray(new String[0]))){
      while(c.moveToNext()){
       String next=c.getString(0);
-      if(TextUtils.isEmpty(next)||day!=null&&!day.equals(next))return null;
+      if(TextUtils.isEmpty(next)||day!=null&&!day.equals(next))mixed=true;
       day=next;
+      if(!info.roles){
+       String cat,project;
+       if(local){
+        try{
+         JSONObject data=new JSONObject(c.getString(1));cat=data.optString("category");project=data.optString("project");
+        }catch(JSONException invalid){continue;}
+       }else{cat=c.getString(1);project=c.getString(2);}
+       if(Topics.supportsRole(db,cat))info.roles=true;
+       else if(!TextUtils.isEmpty(project)){
+        if(!scanned&&!meta.has(project)&&!project.contains(Topics.SEP)){
+         meta=Topics.projectTypes(db);scanned=true;
+        }
+        info.roles=!Topics.decodeRole(meta,project).isEmpty();
+       }
+      }
+      if(mixed&&info.roles)return info;
      }
     }
    }
   }
-  return day==null?null:calendarFor(day);
+  if(!mixed&&day!=null)info.date=calendarFor(day);
+  return info;
  }
  // Resolve the visible row and write the change in the same transaction as the sync queue.
  static final class BatchPatch{
+  final Store store;
   final JSONObject fields,meta;
   final String event,role;
   BatchPatch(Store db,JSONObject fields,String event,String role){
-   this.fields=fields;this.event=event;this.role=role;
+   store=db;this.fields=fields;this.event=event;this.role=role;
    meta=event==null&&role==null?null:Topics.projectTypes(db);
   }
-  JSONObject forRow(String raw,String kind,String day)throws JSONException{
-   String event=this.event;
+  JSONObject forRow(String raw,String kind,String day,String category)throws JSONException{
+   String event=this.event,role=this.role;
+   // In a mixed batch, an activity applies to all rows. A role only applies where supported.
+   if(role!=null&&!Topics.showRoleRow(store,fields.optString("category",category),Topics.decodeRole(meta,raw)))role=null;
    // Reclassifying a transfer, repayment or refund must not turn it into ordinary spending.
    boolean keepKind=fields.has("category")&&fields.has("type")&&!"支出".equals(kind)&&!"收入".equals(kind);
    if(!keepKind&&event==null&&role==null)return fields;
@@ -1359,7 +1422,8 @@ abstract class Screen extends Activity{
    JSONObject data=db.local(id);if(data==null)return false;
    if(remove)db.deleteLocal(id);
    else{
-    if(batch!=null)fields=batch.forRow(data.optString("project"),data.optString("type","支出"),data.optString("date"));
+    if(batch!=null)fields=batch.forRow(data.optString("project"),data.optString("type","支出"),data.optString("date"),data.optString("category"));
+    if(batch!=null&&fields.length()==0)return false;
     for(Iterator<String> it=fields.keys();it.hasNext();){
      String k=it.next();data.put(k,fields.get(k));
     }
@@ -1369,11 +1433,12 @@ abstract class Screen extends Activity{
   }else{
    long pc=Long.parseLong(key.substring(1));
    if(batch!=null){
-    try(Cursor c=db.getReadableDatabase().rawQuery("SELECT project,kind,day FROM mirror WHERE id=?",new String[]{""+pc})){
+    try(Cursor c=db.getReadableDatabase().rawQuery("SELECT project,kind,day,category FROM mirror WHERE id=?",new String[]{""+pc})){
      if(!c.moveToFirst())return false;
-     fields=batch.forRow(c.getString(0),c.getString(1),c.getString(2));
+     fields=batch.forRow(c.getString(0),c.getString(1),c.getString(2),c.getString(3));
     }
    }else if(!db.hasMirrorRow(pc))return false;
+   if(batch!=null&&fields.length()==0)return false;
    db.editMirror(pc,fields,remove);
   }
   return true;
@@ -1400,7 +1465,7 @@ abstract class Screen extends Activity{
   clearSelection();
   if(date!=null&&n>0&&!globalSearch())month=calendarFor(date);
   draw();
-  say((remove?"已删除 ":"已修改 ")+n+" 笔"+(n<expected?"，其余账单已变化，请重新核对":""));
+  say((remove?"已删除 ":"已修改 ")+n+" 笔"+(n<expected?(role!=null?"，已跳过不适用或已变更的账单":"，其余账单已变化，请重新核对"):""));
   if(n>0)m().autoSend();
  }
  void performBatchDelete(){applySelection(selected,null,true,null);}

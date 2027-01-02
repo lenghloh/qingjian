@@ -746,35 +746,72 @@ public class OrderRegression {
   assertEquals(first,s.currentList.getFirstVisiblePosition());assertEquals(top,s.currentList.getChildAt(0).getTop());
   }finally{ShadowChoreographer.setPaused(false);}
  }
- float defaultRadius(float t){return Screen.EntryPage.radiusFraction(t,.1f,.2f);}
  @Test public void customTiming(){
-  for(int a=5;a<=90;a++)for(int c=5;c<=95-a;c++){
-   float prev=0;
-   for(int j=1;j<=100;j++){
-    float r=Screen.EntryPage.radiusFraction(j/100f,a/100f,c/100f);
-    assertTrue(r>prev&&r<=1);prev=r;
-   }
+  assertEquals(300,s.entryMs());assertEquals(220,s.closeMs());
+  for(int[] pair:new int[][]{{1500,600},{200,200},{350,360},{0,160}}){
+   s.db.prefs.edit().putInt(Screen.ENTRY_MS,pair[0]).apply();assertEquals(pair[1],s.entryMs());
   }
   s.home(3);tap((View)text(s.page,"交互动效").getParent());
-  ViewGroup card=(ViewGroup)find(s.page,SeekBar.class,null).getParent();
-  java.util.ArrayList<SeekBar> bars=new java.util.ArrayList<>();
-  for(int i=0;i<card.getChildCount();i++)if(card.getChildAt(i) instanceof SeekBar)bars.add((SeekBar)card.getChildAt(i));
-  assertEquals(4,bars.size());
-  bars.get(1).setProgress(15);bars.get(3).setProgress(25);
-  assertArrayEquals(new int[]{20,50,30},s.phaseSplit());
-  bars.get(2).setProgress(35);s.draw();
-  assertArrayEquals(new int[]{20,40,40},s.phaseSplit());
-  assertNotNull(text(s.page,"20%  ·  120 毫秒"));
-  motion(1);frames(300);
+  SeekBar bar=find(s.page,SeekBar.class,null);assertEquals(22,bar.getMax());
+  for(int n=0;n<=22;n++){bar.setProgress(n);assertEquals(160+20*n,s.entryMs());}
+  tap(text(s.page,"恢复默认"));assertEquals(300,s.entryMs());assertEquals(220,s.closeMs());
+ }
+ void checkBar(View entry,View anchor,boolean preview){
+  TextView cancel=text(entry,"取消");
+  ViewGroup bar=(ViewGroup)cancel.getParent();
+  assertEquals(3,bar.getChildCount());assertSame(cancel,bar.getChildAt(1));
+  assertEquals(bar.getChildAt(0).getWidth(),bar.getChildAt(2).getWidth());
+  assertTrue(cancel.getWidth()>0);assertEquals(anchor.getWidth(),cancel.getWidth());
+  assertEquals(anchor.getHeight(),cancel.getHeight());
+  assertEquals(((View)anchor.getParent()).getHeight(),bar.getHeight());
+  int[] a=new int[2],b=new int[2];anchor.getLocationInWindow(a);cancel.getLocationInWindow(b);
+  assertArrayEquals(a,b);assertEquals(bar.getWidth(),2*cancel.getLeft()+cancel.getWidth());
+  for(String name:new String[]{"选择截图","粘贴文字"}){
+   TextView label=text(bar,name);assertTrue(label.isShown());assertTrue(label.getWidth()>0);
+   assertEquals(TextView.AUTO_SIZE_TEXT_TYPE_NONE,label.getAutoSizeTextType());
+   assertEquals(14*s.getResources().getDisplayMetrics().scaledDensity,label.getTextSize(),1);
+   View button=(View)label.getParent();assertEquals(!preview,button.isEnabled());assertEquals(!preview,button.hasOnClickListeners());
+   assertEquals(1f,((LinearLayout.LayoutParams)button.getLayoutParams()).weight,0);
+  }
+ }
+ @Test @Config(qualifiers="w320dp-h640dp-xhdpi") public void compactEntryBarThemes(){
+  motion(1);
   ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(10));
   try{
-   assertTrue(text(s.page,"记一笔").performClick());
-   assertEquals(.2f,s.page.first,.001f);assertEquals(.4f,s.page.last,.001f);
-   frames(700);s.draw();frames(100);Screen.EntryPage recreated=s.page;
-   s.onBackPressed();assertEquals(.2f,recreated.first,.001f);assertEquals(.4f,recreated.last,.001f);
-   frames(700);
+   for(AppTheme.Spec spec:AppTheme.ALL){
+    AppTheme.set(s,spec.id);s.home(0);frames(250);
+    View slot=(View)text(s.page,"记一笔").getParent();
+    entryTouch(slot,MotionEvent.ACTION_DOWN,.5f);frames(100);checkBar(s.staged,slot,false);
+    for(String name:new String[]{"选择截图","粘贴文字"}){
+     TextView label=text(s.staged,name);assertEquals(Screen.GREEN,label.getCurrentTextColor());
+     assertEquals(0,label.getLayout().getEllipsisCount(0));
+    }
+    entryTouch(slot,MotionEvent.ACTION_CANCEL,.5f);frames(150);
+    assertNull(s.staged);assertNull(s.pressAnimator);
+   }
+  }finally{ShadowChoreographer.setPaused(false);AppTheme.set(s,AppTheme.QINGJIAN);}
+ }
+ @Test public void quickTapInsetsAndAmountBoundary(){
+  motion(1);s.home(0);frames(300);
+  ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(10));
+  try{
+   View button=(View)text(s.page,"记一笔").getParent();
+   s.page.setPadding(7,89,12,60);
+   entryTouch(button,MotionEvent.ACTION_DOWN,.5f);
+   assertEquals(7,s.staged.getPaddingLeft());assertEquals(89,s.staged.getPaddingTop());
+   assertEquals(12,s.staged.getPaddingRight());assertEquals(60,s.staged.getPaddingBottom());
+   entryTouch(button,MotionEvent.ACTION_UP,.5f);assertEquals(300,s.reveal.getDuration());
+   frames(180);assertNotNull(s.reveal);assertTrue(s.page.visibleFraction()>=.85f);
+   View category=(View)text(s.page,"餐饮").getParent();int[] loc=new int[2];category.getLocationInWindow(loc);
+   long t=android.os.SystemClock.uptimeMillis();
+   for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+    MotionEvent e=MotionEvent.obtain(t,t+action,action,loc[0]+category.getWidth()/2f,loc[1]+category.getHeight()/2f,0);
+    assertTrue(s.dispatchTouchEvent(e));e.recycle();
+   }
+   frames(100);assertEquals(2,s.addStep);assertNull(s.reveal);assertNotNull(text(s.page,"记下这笔"));
+   tap(text(s.page,"取消"));assertFalse(s.closingEntry);assertEquals(0,s.addStep);assertNull(s.reveal);
+   assertEquals(1,((ViewGroup)s.page.getParent()).getChildCount());
   }finally{ShadowChoreographer.setPaused(false);}
-  tap(text(s.page,"恢复默认"));assertArrayEquals(new int[]{10,70,20},s.phaseSplit());
  }
  void entryTouch(View button,int action,float x){
   int[] loc=new int[2];button.getLocationOnScreen(loc);
@@ -794,7 +831,9 @@ public class OrderRegression {
   Screen.EntryPage next=s.staged;
   assertNotNull(next);assertTrue(next.getWidth()>0);
   View cancel=text(next,"取消");cancel.getLocationInWindow(loc);
-  float radius=Screen.EntryPage.SMALL*Screen.EntryPage.radius(x,y,next.getWidth(),next.getHeight());
+  checkBar(next,button,false);
+  float radius=next.visibleFraction()*next.reach();assertEquals(s.dp(60),radius,1);
+  assertTrue(next.getBackground().getAlpha()>=217&&next.getBackground().getAlpha()<240);
   assertTrue(Math.hypot(loc[0]+cancel.getWidth()*.5f-x,loc[1]+cancel.getHeight()*.5f-y)<radius);
   int[] draws={0};
   cancel.setForeground(new android.graphics.drawable.ColorDrawable(){
@@ -815,15 +854,18 @@ public class OrderRegression {
    entryTouch(button,MotionEvent.ACTION_DOWN,.3f);frames(800);
    assertSame(base,s.page);assertEquals(0,s.addStep);Screen.EntryPage next=s.staged;
    assertNotNull(next);assertSame(base.getParent(),next.getParent());
-   assertEquals(.1f,next.progress,.001f);assertTrue(next.staging);
+   assertEquals(55/300f,next.progress,.001f);assertTrue(next.staging);
    assertNotNull(text(next,"选择截图"));assertNotNull(text(next,"取消"));
    assertNotNull(text(next,"粘贴文字"));assertNull(text(next,"管理"));assertNotNull(text(next,"添加分类"));
+   float before=next.xRatio;
+   entryTouch(button,MotionEvent.ACTION_MOVE,.55f);frames(60);
+   assertTrue(next.xRatio>before);assertTrue(next.xRatio<=next.targetX);
    float x=next.xRatio,y=next.yRatio;
    entryTouch(button,MotionEvent.ACTION_UP,.55f);
    assertSame(next,s.page);assertFalse(next.staging);assertNull(s.staged);
-   assertEquals(1,s.addStep);assertEquals(.1f,s.page.progress,.001f);
+   assertEquals(1,s.addStep);assertEquals(55/300f,s.page.progress,.001f);
    assertEquals(x,s.page.xRatio,.001f);assertEquals(y,s.page.yRatio,.001f);
-   assertEquals(540,s.reveal.getDuration());frames(650);
+   assertEquals(245,s.reveal.getDuration());frames(650);
    s.cancelEntry();frames(700);
    button=(View)text(s.page,"记一笔").getParent();
    entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(100);
@@ -834,41 +876,49 @@ public class OrderRegression {
    entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(40);entryTouch(button,MotionEvent.ACTION_CANCEL,.5f);
    frames(200);assertNull(s.pressAnimator);assertNull(s.staged);assertEquals(1,((ViewGroup)s.page.getParent()).getChildCount());
    entryTouch(button,MotionEvent.ACTION_DOWN,.5f);frames(40);float partial=s.staged.progress;assertNotNull(text(s.staged,"仅预览"));
-   assertTrue(partial>0&&partial<.1f);
+   assertTrue(partial>0&&partial<55/300f);
    entryTouch(button,MotionEvent.ACTION_UP,.5f);assertEquals(partial,s.page.progress,.001f);
    frames(650);assertNotNull(text(s.page,"仅预览"));
   }finally{ShadowChoreographer.setPaused(false);}
  }
- @Test public void threePhaseRadius(){
-  assertEquals(0f,defaultRadius(0),0);
-  assertEquals(.065f,defaultRadius(.1f),.00001f);
-  assertEquals(.2825f,defaultRadius(.45f),.00001f);
-  assertEquals(.5f,defaultRadius(.8f),.00001f);
-  assertEquals(1f,defaultRadius(1),0);
-  for(int i=1;i<=1000;i++)
-   assertTrue(defaultRadius(i/1000f)>defaultRadius((i-1)/1000f));
+ @Test public void bubbleAndReleaseCurve(){
+  for(int ms=160;ms<=600;ms+=20){
+   float first=55f/ms,small=.075f;
+   assertEquals(0,Screen.EntryPage.radiusFraction(0,first,small),0);
+   assertEquals(small,Screen.EntryPage.radiusFraction(first,first,small),.0001);
+   assertEquals(1,Screen.EntryPage.radiusFraction(1,first,small),0);
+   float prev=small;
+   for(int n=1;n<=100;n++){
+    float value=Screen.EntryPage.radiusFraction(first+(1-first)*n/100f,first,small);
+    assertTrue(value>=prev-.0001&&value<=1);prev=value;
+    if(n==50)assertTrue(value>.9f);
+   }
+  }
  }
  @Test public void entryTimingPreview(){
   motion(1);s.home(3);frames(300);tap((View)text(s.page,"交互动效").getParent());frames(300);
-  assertEquals(600,s.entryMs());
+  assertEquals(300,s.entryMs());
   SeekBar first=find(s.page,SeekBar.class,null);
   first.setProgress(14);
-  assertNotNull(text(s.page,"70%  ·  630 毫秒"));
+  assertNotNull(text(s.page,"440 毫秒"));
   s.draw();frames(300);
-  assertNotNull(text(s.page,"900 毫秒"));assertNotNull(text(s.page,"总时长"));
+  assertNotNull(text(s.page,"440 毫秒"));assertNotNull(text(s.page,"展开总时长"));
   ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(10));
   try{
-   assertTrue(text(s.page,"记一笔").performClick());assertEquals(900,s.reveal.getDuration());
-   frames(650);assertTrue(s.page.progress>0&&s.page.progress<1);frames(350);
+   View previewButton=text(s.page,"记一笔");assertTrue(previewButton.performClick());assertEquals(440,s.reveal.getDuration());
+   frames(240);assertTrue(s.page.progress>0&&s.page.progress<1);checkBar(s.page,previewButton,true);
+   assertFalse(((View)text(s.page,"餐饮").getParent()).performClick());
+   assertEquals(1,s.addStep);frames(350);
    assertNotNull(text(s.page,"仅预览"));assertNull(text(s.page,"管理"));assertNull(text(s.page,"记下这笔"));
-   assertTrue(text(s.page,"取消").performClick());assertEquals(900,s.reveal.getDuration());
+
+   assertTrue(text(s.page,"取消").performClick());assertEquals(323,s.reveal.getDuration());
    frames(1000);assertEquals(0,s.addStep);assertNull(s.reveal);assertNotNull(text(s.page,"动画时长"));
    s.onBackPressed();frames(300);assertFalse(s.motionPage);
    assertTrue(((View)text(s.page,"记一笔").getParent()).performClick());
-   assertEquals(900,s.reveal.getDuration());frames(1000);assertNull(text(s.page,"管理"));assertNotNull(text(s.page,"添加分类"));
-   s.onBackPressed();assertEquals(900,s.reveal.getDuration());frames(1000);
+   assertEquals(440,s.reveal.getDuration());frames(1000);assertNull(text(s.page,"管理"));assertNotNull(text(s.page,"添加分类"));
+   s.onBackPressed();assertEquals(323,s.reveal.getDuration());frames(1000);
    tap((View)text(s.page,"交互动效").getParent());tap(text(s.page,"恢复默认"));
-   assertEquals(600,s.entryMs());
+   assertEquals(300,s.entryMs());
   }finally{ShadowChoreographer.setPaused(false);}
  }
  @Test public void circularBackAndReducedMotion(){
@@ -960,7 +1010,7 @@ public class OrderRegression {
   assertTrue(s.frequentNotes("餐饮",false,10).isEmpty());
   assertFalse(Topics.showRoleRow(d,"餐饮/午饭",""));
   s.addStep=2;s.addCat="餐饮";s.draw();frames(220);
-  assertNull(text(s.col,"+ 角色"));assertTrue(text(s.col,"+").performLongClick());assertNotNull(text(s.col,"+ 角色"));
+  assertNull(text(s.col,"+ 角色"));assertFalse(text(s.col,"+").isLongClickable());assertNull(text(s.col,"+ 角色"));
  }
  void tagInput(String value){
   find(sheetView(),EditText.class,null).setText(value);tap(text(sheetView(),"保存"));
@@ -1173,6 +1223,65 @@ public class OrderRegression {
   Topics.setSubs(s.db,"茶铺/茶",java.util.Collections.singletonList("红茶"));
   Topics.copyTree(s.db,"茶铺","饮品");
   assertTrue(Topics.subs(s.db,"饮品/茶").isEmpty());assertTrue(Topics.subs(s.db,"饮品").contains("奶盖"));
+ }
+ void noRoles(View root){
+  for(String token:new String[]{"角色","+ 角色","昔涟","清除角色"})assertNull(token,text(root,token));
+ }
+ @Test public void roleScopeAndOptIn()throws Exception{
+  s.topics.pick(false,null);assertNull(text(sheetView(),"Cos 角色"));dialog().dismiss();
+  Topics.put(s.db,"昔涟",false,java.util.Collections.emptyList(),false);
+  s.topics.pick(false,null);assertNotNull(text(sheetView(),"Cos 角色"));dialog().dismiss();
+  s.addStep=2;s.addDate=s.calendarFor("2027-02-02");
+  for(String name:new String[]{"cos","Cosplay","CoSpLaY/后期"}){
+   assertTrue(Topics.supportsRole(s.db,name));s.addCat=name;s.addRole="";s.addProject="";s.draw();
+   tap(text(s.col,"昔涟"));tap(text(s.col,"# 活动"));tap(text(sheetView(),"20270202"));
+   assertEquals("20270202 · 昔涟",s.chosenProject());
+  }
+  for(String name:new String[]{"餐饮","交通","学习科研","购物","妆造","摄影"}){
+   s.addCat=name;s.draw();noRoles(s.col);assertEquals("20270202",s.chosenProject());
+   Journal.Item draft=new Journal.Item();draft.cat=name;draft.amount="12";draft.title="sample";
+   s.editDraft(draft,()->{});noRoles(sheetView());dialog().dismiss();
+  }
+  for(boolean val:new boolean[]{true,false}){
+   s.categoryForm("摄影",false,s::draw);
+   CheckBox toggle=find(sheetView(),CheckBox.class,"启用角色子标签");assertNotNull(toggle);assertEquals(!val,toggle.isChecked());
+   toggle.performClick();assertEquals(val,toggle.isChecked());tap(text(sheetView(),"保存"));assertEquals(val,Topics.supportsRole(s.db,"摄影/外景"));
+   assertEquals(val,text(s.col,"+ 角色")!=null);
+  }
+ }
+ @Test public void plainEntryRoleTransitions()throws Exception{
+  Store d=s.db;
+  sample("local",s.ym()+"-02","支出","交通/地铁",300,"12:00");
+  Topics.put(d,"昔涟",false,java.util.Collections.emptyList(),false);
+  s.home(0);s.entrySheets.editEntry(s.load().list.get(0));View form=sheetView();
+  noRoles(form);
+  TextView category=text(form,"  交通  ▾");
+  tap((View)category.getParent());tap((View)text(sheetView(),"Cosplay").getParent());
+  tap(text(form,"昔涟"));
+  tap((View)category.getParent());tap((View)text(sheetView(),"餐饮").getParent());
+  noRoles(form);tap(text(form,"保存"));assertEquals("",d.local("local").getString("project"));
+  Journal.Item draft=new Journal.Item();draft.cat="摄影";draft.amount="26";draft.title="sample";draft.project="20270202 · 昔涟";
+  s.editDraft(draft,()->{});assertNotNull(text(sheetView(),"昔涟"));tap(text(sheetView(),"保存修改"));
+  assertEquals("20270202 · 昔涟",draft.project);
+ }
+ @Test public void batchRoleScopeAndHistoricalEdits()throws Exception{
+  Store d=s.db;Topics.put(d,"昔涟",false,java.util.Collections.emptyList(),false);
+  sample("mirror",s.ym()+"-01","支出","餐饮/午饭",100,"08:00");
+  sample("gear",s.ym()+"-02","支出","Cosplay/假发",2500,"12:00");
+  s.selected.add("#98");s.batchEdit();View form=sheetView();noRoles(form);
+  TextView target=text(form,"不改  ▾");tap(target);tap((View)text(sheetView(),"Cosplay").getParent());
+  tap(text(form,"昔涟"));tap(target);tap((View)text(sheetView(),"交通").getParent());noRoles(form);
+  tap(text(form,"应用"));assertEquals("",d.mirrorRow(98).optString("project"));
+  s.selected.add("#98");s.selected.add("L:gear");s.batchEdit();form=sheetView();
+  assertNotNull(text(form,"角色"));tap(text(form,"昔涟"));tap(text(form,"应用"));
+  assertEquals("",d.mirrorRow(98).optString("project"));assertEquals("昔涟",d.local("gear").getString("project"));
+  d.editMirror(98,new JSONObject().put("project","原活动 · 昔涟"),false);
+  s.selected.add("#98");s.batchEdit();assertNotNull(text(sheetView(),"角色"));dialog().dismiss();
+  s.home(0);for(Screen.Entry item:s.load().list)if(item.project.equals("原活动 · 昔涟")){
+   s.entrySheets.editEntry(item);assertNotNull(text(sheetView(),"昔涟"));tap(text(sheetView(),"保存"));
+   assertEquals("原活动 · 昔涟",d.mirrorRow(98).getString("project"));return;
+  }
+  fail("missing historical bill");
  }
  @Test public void batchRoles()throws Exception{
   Store d=s.db;
