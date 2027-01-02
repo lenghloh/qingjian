@@ -1,0 +1,88 @@
+name: Publish direct updates
+
+on:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qingjian-direct-updates
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'lenghloh/qingjian' && (github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && !github.event.release.draft))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Get the current public Latest release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json
+          tag=$(jq -er '.tag_name' release.json)
+          [[ "$tag" =~ ^v[0-9]{1,6}([.][0-9]{1,6}){2}$ ]]
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p Qingjian.apk -p SHA256SUMS.txt
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$(sha256sum Qingjian.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Check the Android package and publish only verified files
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/release"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -printf '%h\n' | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$dir/Qingjian.apk" > "$RUNNER_TEMP/verification"
+          grep -Fxi 'Signer #1 certificate SHA-256 digest: 2bdbf0c9ddbc3ab91ec2c04c5601ece5933b5a2a2dd066e3512d748610c44ce4' "$RUNNER_TEMP/verification"
+          "$tools/aapt" dump badging "$dir/Qingjian.apk" > "$RUNNER_TEMP/package"
+          grep -F "package: name='cn.qingjian.book'" "$RUNNER_TEMP/package" | grep -F "versionName='$(jq -r '.tag_name[1:]' "$dir/release.json")'"
+          node scripts/prepare-updates.mjs "$dir" "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+          retention-days: 1
+
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Verify public manifest and APK
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          base=https://lenghloh.github.io/qingjian
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 12 "$base/latest.json?$GITHUB_RUN_ID-$attempt" | jq -e --arg tag "$TAG" --arg sha "$SHA" '("v"+.name)==$tag and .sha256==$sha'; then
+              curl -fsS --retry 3 --retry-all-errors --max-time 90 -o Qingjian.apk "$base/$TAG/Qingjian.apk"
+              echo "$SHA  Qingjian.apk" | sha256sum -c -
+              exit 0
+            fi
+            sleep 6
+          done
+          exit 1
