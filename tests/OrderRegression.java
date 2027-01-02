@@ -126,6 +126,56 @@ public class OrderRegression {
   tap(text(d,"收入"));assertEquals(View.GONE,text(d,"可报销").getVisibility());
   tap(text(d,"保存修改"));assertFalse(item.reimbursable);
  }
+ void toggleSpending(){
+  assertNull(text(s.col,"计入可报销支出"));
+  tap(text(s.col,"⋯"));
+  Dialog d=dialog();
+  ((CheckBox)text(d.getWindow().getDecorView(),"计入可报销支出")).toggle();
+  assertFalse(d.isShowing());frames(250);
+ }
+ void monthDrag(boolean up,boolean cancel){
+  View list=s.currentList;
+  long time=android.os.SystemClock.uptimeMillis();
+  for(int i=0;i<=12;i++){
+   float y=list.getHeight()*(up?.88f-i*.06f:.12f+i*.06f);
+   int action=i==0?MotionEvent.ACTION_DOWN:i==12?(cancel?MotionEvent.ACTION_CANCEL:MotionEvent.ACTION_UP):MotionEvent.ACTION_MOVE;
+   MotionEvent ev=MotionEvent.obtain(time,time+20*i,action,s.dp(5),y,0);
+   list.dispatchTouchEvent(ev);ev.recycle();
+  }
+  frames(600);
+ }
+ @Test public void swipeMonthWithAndWithoutAnimation(){
+  try{
+   for(int mode:new int[]{1,0}){
+    motion(mode);s.month=s.calendarFor("2020-01-01");s.home(0);frames(500);
+    monthDrag(false,true);assertEquals("2020-01",s.ym());
+    monthDrag(false,false);assertEquals("2019-12",s.ym());assertNotNull(text(s.col,"今日支出"));
+    monthDrag(true,false);assertEquals("2020-01",s.ym());assertNotNull(text(s.col,"1月收入"));
+    assertEquals(1f,s.currentList.getAlpha(),.001f);
+   }
+  }finally{motion(1);}
+ }
+ @Test public void monthCardAndToday()throws Exception{
+  java.util.Calendar now=java.util.Calendar.getInstance();
+  String date=s.fmt("yyyy-MM-dd",now.getTime());
+  sample("today",date,"支出","测试",1234,"08:00");
+  sample("refund",date,"退款","测试",200,"11:00");
+  sample("eligible",date,"支出","交通",500,"09:00");
+  s.db.updateLocal("eligible",s.db.local("eligible").put("reimbursable",true));
+  s.month=s.calendarFor((now.get(java.util.Calendar.YEAR)-2)+"-01-01");
+  String dec=(s.month.get(java.util.Calendar.YEAR)-1)+"-12";
+  sample("dec",dec+"-31","支出","测试",8301,"19:00");
+  s.home(0);s.stepMonth(-1);frames(300);
+  assertEquals(dec,s.ym());assertNotNull(text(s.col,"12月总支出"));assertNotNull(text(s.col,"12月收入"));
+  assertNotNull(text(s.col,"12月结余"));assertNotNull(text(s.col,"12月支出最多的分类"));
+  assertNotNull(text(s.col,"今日支出"));assertNotNull(text(s.col,"¥12.34"));
+  assertEquals(8301,s.load().gross);
+  s.stepMonth(1);s.stepMonth(1);frames(300);
+  assertNotNull(text(s.col,"2月总支出"));assertNotNull(text(s.col,"2月还没有账单"));
+  assertEquals(0,s.load().gross);assertNotNull(text(s.col,"¥12.34"));
+  toggleSpending();assertEquals(0,s.load().gross);
+  tap(text(s.col,"¥17.34"));assertEquals(1,s.tab);assertEquals(Screen.DAILY,s.period);assertEquals(1734,s.load().gross);
+ }
  @Test public void reimbursementTotals()throws Exception{
   String date=s.fmt("yyyy-MM-dd",new java.util.Date());
   sample("regular",date,"支出","餐饮",1200,"08:00");
@@ -144,10 +194,10 @@ public class OrderRegression {
   assertTrue(out.toString("UTF-8").contains("是"));
   s.home(Screen.CALENDAR);assertEquals(1200,s.load().calendar.net[s.month.get(java.util.Calendar.DAY_OF_MONTH)]);
   for(int p=0;p<3;p++){s.period=p;s.home(1);assertEquals(1200,s.load().gross);assertFalse(s.load().groups.containsKey("交通"));}
-  ((CheckBox)text(s.col,"计入可报销支出")).toggle();assertEquals(5050,s.load().gross);
+  toggleSpending();assertEquals(5050,s.load().gross);
   assertEquals(5050,TodayWidget.read(s.db,date).total);
   s.home(0);assertEquals(5050L,(long)s.load().dailySpend.get(date));
-  ((CheckBox)text(s.col,"计入可报销支出")).toggle();
+  toggleSpending();
   Screen.Entry claim=null;for(Screen.Entry e:r.list)if(e.reimbursable)claim=e;
   assertNotNull(claim);s.editEntry(claim);frames(200);
   AlertDialog edit=(AlertDialog)dialog();mark=(CheckBox)text(edit.getWindow().getDecorView(),"可报销");

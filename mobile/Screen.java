@@ -856,6 +856,11 @@ abstract class Screen extends Activity{
   String[] range=key.length()==4?new String[]{key+"-01-01",key+"-12-31"}:
     key.length()==7?new String[]{key+"-01",key+"-31"}:new String[]{key,key};
   if(tab==CALENDAR)a.calendar=new DayBook(month);
+  loadRange(a,range);
+  a.keys=new ArrayList<>(a.groups.keySet());a.keys.sort((x,y)->Long.compare(a.groups.get(y),a.groups.get(x)));
+  return a;
+ }
+ void loadRange(Report a,String[] range){
   try(Cursor c=db.getReadableDatabase().rawQuery("SELECT * FROM mirror WHERE day>=? AND day<=? ORDER BY day DESC,clock DESC,id DESC",range)){
    while(c.moveToNext()){
     Entry e=new Entry();e.pc=c.getLong(0);e.id="#"+e.pc;e.date=c.getString(1);e.time=c.getString(2);e.merchant=c.getString(3);e.category=c.getString(4);e.kind=c.getString(5);e.cents=c.getLong(6);e.channel=c.getString(7);e.project=c.getString(8);e.note=c.getString(9);e.reimbursable="支出".equals(e.kind)&&c.getInt(10)!=0;
@@ -864,29 +869,45 @@ abstract class Screen extends Activity{
   }
   try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,data FROM entries WHERE "+Store.LOCAL_ROWS+" AND day>=? AND day<=?",range)){
    while(c.moveToNext())try{
-    JSONObject v=new JSONObject(c.getString(1));String date=v.optString("date","");if(!date.startsWith(key))continue;
+    JSONObject v=new JSONObject(c.getString(1));String date=v.optString("date","");if(date.compareTo(range[0])<0||date.compareTo(range[1])>0)continue;
     long cents=v.has("cents")?v.optLong("cents"):Store.cents(v.optString("amount"));
     if(cents<=0)continue;
     Entry e=new Entry();e.pc=0;e.localId=c.getString(0);e.id="L:"+e.localId;e.date=date;e.time=v.optString("time","");e.cents=cents;e.kind=v.optString("type","支出");e.category=v.optString("category","待分类");e.merchant=v.optString("merchant","");if(e.merchant.isEmpty())e.merchant=e.cat();e.channel=v.optString("channel","");e.note=v.optString("note","");e.project=v.optString("project","");e.reimbursable=Store.reimbursable(v);
     accept(a,e);
    }catch(Exception ignored){}
   }
-  a.keys=new ArrayList<>(a.groups.keySet());a.keys.sort((x,y)->Long.compare(a.groups.get(y),a.groups.get(x)));
-  return a;
+ }
+ // Keep today's actual gross spending independent of the selected month and its filters.
+ long todayGross(Report selected,String today){
+  if(today.startsWith(ym()+"-"))return selected.dailySpend.getOrDefault(today,0L);
+  Report day=new Report();day.include=selected.include;
+  loadRange(day,new String[]{today,today});
+  return day.gross;
  }
  int count(String table,String where){return (int)DatabaseUtils.longForQuery(db.getReadableDatabase(),"SELECT count(*) FROM "+table+" WHERE "+where,null);}
- void reimbursementTotals(LinearLayout parent,Report a,boolean dark){
-  if(a.eligible==0&&!a.include)return;
-  int color=dark?WHITE:GREEN_DARK;
-  LinearLayout line=layout(true);
-  CheckBox toggle=new CheckBox(this);toggle.setText("计入可报销支出");toggle.setTextSize(14);
-  toggle.setButtonTintList(ColorStateList.valueOf(dark?WHITE:GREEN));toggle.setTextColor(color);
-  toggle.setMinHeight(dp(48));toggle.setChecked(a.include);fill(line,toggle);
-  TextView amount=amountLabel(money(a.eligible),15,color);amount.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-  line.addView(amount,new LinearLayout.LayoutParams(0,dp(48),.68f));
-  amount.setOnClickListener(v->toggle.toggle());
-  toggle.setOnCheckedChangeListener((button,on)->{db.includeReimbursable(on);draw();});
-  parent.addView(line);
+ void spendingOptions(LinearLayout row,Report a){
+  TextView more=label("⋯",20,MUTED,true);more.setGravity(Gravity.CENTER);
+  more.setContentDescription("支出统计设置");
+  more.setBackground(pressFillBg(Color.TRANSPARENT,0x180d6b5d,16));
+  more.setOnClickListener(v->{
+   LinearLayout body=layout(false);
+   Dialog d=m().sheetDialog(body,false);
+   body.addView(m().sheetHeader(null,"支出统计","设置适用于所有月份",x->d.dismiss()));
+   LinearLayout line=layout(true);
+   line.setPadding(dp(10),dp(2),dp(18),dp(4));
+   CheckBox check=new CheckBox(this);check.setText("计入可报销支出");check.setTextSize(15);
+   check.setButtonTintList(ColorStateList.valueOf(GREEN));check.setTextColor(INK);
+   check.setMinHeight(dp(48));check.setChecked(a.include);fill(line,check);
+   check.setOnCheckedChangeListener((b,on)->{
+    db.includeReimbursable(on);d.dismiss();draw();
+   });
+   body.addView(line);
+   String periodName=tab==CALENDAR?fmt("M月d日",month.getTime()):tab==1?periodTitle():fmt("yyyy年M月",month.getTime());
+   TextView hint=label(periodName+"可报销 "+money(a.eligible)+"，关闭后仍保留全部明细。",13,SUB,false);
+   hint.setPadding(dp(18),0,dp(18),dp(18));body.addView(hint);
+   d.show();
+  });
+  pressable(more);row.addView(more,size(dp(44),dp(46)));
  }
  void ledger(LinearLayout root,boolean switched){
   Report a=load();ListView list=tab==1?new StatsList():new ListView(this);list.setDivider(null);list.setVerticalScrollBarEnabled(false);list.setPadding(pad,dp(2),pad,dp(18));list.setClipToPadding(false);
@@ -898,21 +919,19 @@ abstract class Screen extends Activity{
    LinearLayout hero=layout(false);hero.setPadding(dp(20),dp(19),dp(20),dp(18));
    hero.setBackground(new HeroDrawable(24));elevate(hero,4f);
    LinearLayout hTop=layout(true);
-   boolean current=ym().equals(fmt("yyyy-MM",new Date()));
-   fill(hTop,label(current?"本月总支出":fmt("M月总支出",month.getTime()),13,0xffe0f3ec,true));
-   if(current)hTop.addView(label("今日支出",13,TODAY_SPEND,true));
-   else hTop.addView(label(a.count+" 笔",12,WHITE,true));
+   String currentDay=fmt("yyyy-MM-dd",new Date());
+   String monthName=currentDay.startsWith(ym()+"-")?"本月":fmt("M月",month.getTime());
+   fill(hTop,label(monthName+"总支出",13,0xffe0f3ec,true));
+   hTop.addView(label("今日支出",13,TODAY_SPEND,true));
    hero.addView(hTop);space(hero,6);
    LinearLayout sums=layout(true);sums.setBaselineAligned(false);
    TextView amt=amountLabel(money(a.gross),32,WHITE);
    sums.addView(amt,new LinearLayout.LayoutParams(0,dp(46),1.3f));
-   if(current){
-    space(sums,8);
-    TextView today=amountLabel(money(a.dailySpend.getOrDefault(fmt("yyyy-MM-dd",new Date()),0L)),23,TODAY_SPEND);
-    today.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-    today.setOnClickListener(v->{month=Calendar.getInstance();period=DAILY;statsIncome=false;home(1);});
-    sums.addView(today,new LinearLayout.LayoutParams(0,dp(46),1));
-   }
+   space(sums,8);
+   TextView today=amountLabel(money(todayGross(a,currentDay)),23,TODAY_SPEND);
+   today.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+   today.setOnClickListener(v->{month=Calendar.getInstance();period=DAILY;statsIncome=false;home(1);});
+   sums.addView(today,new LinearLayout.LayoutParams(0,dp(46),1));
    hero.addView(sums);
    if(a.refund>0)hero.addView(num(label("退款 "+money(a.refund)+"    净支出 "+money(a.cost),12,0xffe0f3ec,false)));
    space(hero,10);LinearLayout strip=layout(true);
@@ -920,29 +939,29 @@ abstract class Screen extends Activity{
     if(i==1)space(strip,10);
     LinearLayout part=layout(false);part.setPadding(dp(13),dp(10),dp(12),dp(10));
     part.setBackground(strokeBox(0x17ffffff,0x1effffff,1f,14));
-    part.addView(label(i==0?"本月收入":"本月结余",11,0xffe0f3ec,false));space(part,4);
+    part.addView(label(monthName+(i==0?"收入":"结余"),11,0xffe0f3ec,false));space(part,4);
     TextView val=num(label(money(i==0?a.earn:a.earn-a.cost),16,i==0?WHITE:LIME,true));fit(val);part.addView(val);fill(strip,part);
    }
-   hero.addView(strip);reimbursementTotals(hero,a,true);col.addView(hero);space(col,14);
+   hero.addView(strip);col.addView(hero);
    if(!a.keys.isEmpty()&&a.groups.get(a.keys.get(0))>0){
-    LinearLayout quick=layout(true);quick.setPadding(dp(14),dp(12),dp(14),dp(12));quick.setBackground(pressCardBg(20));elevate(quick,1.5f);
+    space(col,14);LinearLayout quick=layout(true);quick.setPadding(dp(14),dp(12),dp(14),dp(12));quick.setBackground(pressCardBg(20));elevate(quick,1.5f);
     quick.addView(new Plot(a,true),size(dp(52),dp(52)));
     LinearLayout note=layout(false);note.setPadding(dp(13),0,dp(8),0);
-    String k=a.keys.get(0);TextView l=num(label(k+"  "+money(a.groups.get(k)),15,INK,true));fit(l);note.addView(l);space(note,4);note.addView(label("本月支出最多的分类",12,MUTED,false));fill(quick,note);
+    String k=a.keys.get(0);TextView l=num(label(k+"  "+money(a.groups.get(k)),15,INK,true));fit(l);note.addView(l);space(note,4);note.addView(label(monthName+"支出最多的分类",12,MUTED,false));fill(quick,note);
     TextView more=label("统计 ›",13,GREEN,true);quick.addView(more);
     quick.setOnClickListener(v->{period=MONTHLY;statsIncome=false;home(1);});pressable(quick);col.addView(quick);
    }
    space(col,14);flowTabs(a);
    LinearLayout bar=layout(true);String scope=flow.equals("all")?"":(flow.equals("in")?" · 收入":" · 支出");TextView desc=txtHeader(filter.isEmpty()&&query.isEmpty()?"交易明细"+scope:filter+" "+query);fit(desc);fill(bar,desc);
    if(!filter.isEmpty()||!query.isEmpty())bar.addView(chip("清除 ×",v->home(0)));else bar.addView(num(label(a.hits+" 笔",13,MUTED,false)));
-   col.addView(bar);
+   spendingOptions(bar,a);col.addView(bar);
    if(a.hits==0){
     LinearLayout emp=layout(false);emp.setBackground(cardBg(18));emp.setPadding(dp(20),dp(28),dp(20),dp(28));emp.setGravity(Gravity.CENTER_HORIZONTAL);
-    TextView et=label(a.count==0?"这个月还没有账单":"没有匹配的记录",15,INK,true);et.setGravity(Gravity.CENTER);emp.addView(et);space(emp,6);
-    TextView es=label(a.count==0?"点底部「记一笔」即可手动记录或导入截图":flow.equals("in")?"本月还没有收入记录":flow.equals("out")?"本月还没有支出记录":"换个关键词或清除筛选再看看",13,MUTED,false);es.setGravity(Gravity.CENTER);emp.addView(es);
+    TextView et=label(a.count==0?monthName+"还没有账单":"没有匹配的记录",15,INK,true);et.setGravity(Gravity.CENTER);emp.addView(et);space(emp,6);
+    TextView es=label(a.count==0?"点底部「记一笔」即可手动记录或导入截图":flow.equals("in")?monthName+"还没有收入记录":flow.equals("out")?monthName+"还没有支出记录":"换个关键词或清除筛选再看看",13,MUTED,false);es.setGravity(Gravity.CENTER);emp.addView(es);
     col.addView(emp);
    }
-  }else if(tab==CALENDAR){calendarView(a.calendar);reimbursementTotals(col,a,false);}else stats(a);
+  }else if(tab==CALENDAR){calendarView(a);}else stats(a);
   if(selecting&&(tab==0||tab==CALENDAR)){col.addView(selectionBar(a));space(col,8);}
   list.addHeaderView(col,null,false);
   if(a.hits>a.list.size()){
@@ -970,15 +989,15 @@ abstract class Screen extends Activity{
    public boolean onTouch(View v,MotionEvent ev){
     if(selecting||addStep>0||busy)return false;
     switch(ev.getActionMasked()){
-     case MotionEvent.ACTION_DOWN:lastY=ev.getY();over=0;dir=0;break;
+     case MotionEvent.ACTION_DOWN:lastY=ev.getRawY();over=0;dir=0;break;
      case MotionEvent.ACTION_MOVE:{
-      float dy=lastY-ev.getY();lastY=ev.getY();
+      float dy=lastY-ev.getRawY();lastY=ev.getRawY();
       boolean atTop=!v.canScrollVertically(-1),atBottom=!v.canScrollVertically(1);
       if(atBottom&&dy>2&&dir>=0){dir=1;over+=dy;}
       else if(atTop&&dy<-2&&dir<=0){dir=-1;over-=dy;}
       else if(dir!=0&&((dir==1&&dy<0)||(dir==-1&&dy>0)))over=Math.max(0,over-Math.abs(dy)*2f);
       float shift=Math.min(dp(64),over*0.4f)*(dir==1?-1f:1f);
-      v.setTranslationY(shift);
+      if(animEnabled())v.setTranslationY(shift);
       break;
      }
      case MotionEvent.ACTION_UP:
@@ -987,12 +1006,14 @@ abstract class Screen extends Activity{
       over=0;dir=0;
       // 触发距离：至少三分之一屏高
       float need=Math.max(dp(110),v.getResources().getDisplayMetrics().heightPixels/3f);
-      if(animEnabled()&&step!=0&&drag>need){
+      if(ev.getActionMasked()==MotionEvent.ACTION_UP&&step!=0&&drag>need){
+       if(!animEnabled()){v.setTranslationY(0);stepMonth(step);return true;}
        // 松手：当前月份朝手指方向滑出，新月份从另一侧滑入
        v.animate().cancel();
        v.animate().translationY((step==1?-1f:1f)*dp(64)).alpha(0f).setDuration(150).setInterpolator(EASE_OUT)
-        .withEndAction(()->{monthAnimDir=step;stepMonth(step);}).start();
-      }else{
+        .withEndAction(()->{if(currentList==list&&tab==0&&addStep==0){monthAnimDir=step;stepMonth(step);}}).start();
+      }else if(!animEnabled()){v.setTranslationY(0);v.setAlpha(1);}
+      else{
        v.animate().translationY(0f).alpha(1f).setDuration(190).setInterpolator(EASE_OUT).start();
       }
       break;
@@ -1509,7 +1530,8 @@ abstract class Screen extends Activity{
   if(ym().equals(fmt("yyyy-MM",new Date())))month=Calendar.getInstance();
   home(CALENDAR);
  }
- void calendarView(DayBook book){
+ void calendarView(Report report){
+  DayBook book=report.calendar;
   String today=fmt("yyyy-MM-dd",new Date()),prefix=ym()+"-";
   LinearLayout card=layout(false);card.setBackground(cardBg(22));card.setPadding(dp(8),dp(6),dp(8),dp(12));elevate(card,1.5f);
   LinearLayout tools=layout(true);
@@ -1562,7 +1584,7 @@ abstract class Screen extends Activity{
   col.addView(card);space(col,16);
   int d=book.selected;
   LinearLayout title=layout(true);fill(title,label(fmt("M月d日 · E",month.getTime()),17,INK,true));
-  title.addView(num(label(book.count[d]+" 笔",13,MUTED,false)));col.addView(title);space(col,10);
+  title.addView(num(label(book.count[d]+" 笔",13,MUTED,false)));spendingOptions(title,report);col.addView(title);space(col,10);
   LinearLayout totals=layout(true);
   for(int i=0;i<2;i++){
    LinearLayout tile=layout(false);tile.setPadding(dp(14),dp(12),dp(12),dp(12));
@@ -1659,9 +1681,10 @@ abstract class Screen extends Activity{
    item.addView(amountLabel(money(income?a.earn:a.gross),21,on?color:INK),size(-1,dp(34)));
    item.setOnClickListener(v->{statsIncome=income;home(1);});pressable(item);fill(totals,item);
   }
-  bars.addView(totals);reimbursementTotals(bars,a,false);space(bars,10);
+  bars.addView(totals);
   String line="结余 "+money(a.earn-a.cost)+(a.refund>0?"    退款 "+money(a.refund):"");
-  bars.addView(amountLabel(line,14,INK),size(-1,dp(22)));
+  LinearLayout balance=layout(true);balance.addView(amountLabel(line,14,INK),new LinearLayout.LayoutParams(0,dp(30),1));
+  spendingOptions(balance,a);bars.addView(balance);
   space(bars,12);bars.addView(label(kind+"趋势 · "+(period==DAILY?"按小时":period==YEARLY?"按月":"按日"),13,SUB,true));
   if(a.groups.isEmpty()){
    space(bars,14);bars.addView(label(!statsIncome&&!a.include&&a.eligible>0?"本期支出均为可报销项目":"这段时间还没有"+kind+"记录",14,MUTED,false));
