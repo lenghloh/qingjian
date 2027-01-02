@@ -97,7 +97,7 @@ public class Main extends BookActivity{
   if("reviewChanged".equals(name)&&tab==0&&addStep==0&&!selecting){draw();return;}
   if(tab!=3)return;
   boolean sync="pull".equals(name)||"msg".equals(name)||"syncFailed".equals(name);
-  boolean dashboard="ghReady".equals(name)||"ghStatus".equals(name)||"pageLive".equals(name)||"live".equals(name)||"reviewChanged".equals(name);
+  boolean dashboard="ghLast".equals(name)||"ghReady".equals(name)||"ghStatus".equals(name)||"pageLive".equals(name)||"live".equals(name)||"reviewChanged".equals(name);
   if(sync||dashboard&&!editionPage){
    View root=getWindow().getDecorView();root.removeCallbacks(refreshSettings);root.post(refreshSettings);
   }

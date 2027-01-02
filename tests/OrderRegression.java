@@ -1842,4 +1842,102 @@ public class OrderRegression {
   LostReply updated=new LostReply();assertTrue(Sync.push(s.db,updated));
   assertFalse(s.db.pending());assertNull(s.db.mirrorRow(90));
  }
+
+ @Test public void latestViaWebWhenApiFails()throws Exception{
+  String hash=String.format(java.util.Locale.US,"%064d",123);
+  int[] calls={0};
+  ReleaseUpdates.Source web=new ReleaseUpdates.Source(){
+   @Override String request(String url,java.io.File file)throws java.io.IOException{
+    assertNull(file);
+    if(url.equals(ReleaseUpdates.API+"latest"))throw new java.net.SocketTimeoutException();
+    if(url.equals(ReleaseUpdates.WEB+"latest"))return "1.3.49";
+    assertEquals(ReleaseUpdates.WEB+"download/v1.3.49/SHA256SUMS.txt",url);
+    calls[0]++;return hash+"  Qingjian.apk\r\n";
+   }
+  };
+  assertEquals("1.3.49",web.latest("1.3.49").getString("name"));assertEquals(0,calls[0]);
+  assertEquals(hash,web.latest("1.3.48").getString("sha256"));assertEquals(1,calls[0]);
+ }
+ @Test public void updateGuardrails()throws Exception{
+  String tag=ReleaseUpdates.WEB+"tag/v1.3.49";
+  assertEquals("1.3.49",ReleaseUpdates.tag(new java.net.URL(tag)));
+  for(String bad:new String[]{tag+"-beta",tag+"?next=other",tag.replace("https:","http:"),tag.replace("qingjian","other"),tag.replace("github.com","github.com.example.org")}){
+   try{ReleaseUpdates.tag(new java.net.URL(bad));fail(bad);}catch(ReleaseUpdates.Problem expected){}
+  }
+  String hash=String.format(java.util.Locale.US,"%064d",98);
+  for(String value:new String[]{hash,hash+"  other.apk",hash+"  Qingjian.apk\n"+hash+"  Qingjian.apk","<html>login</html>"}){
+   try{ReleaseUpdates.checksum(value);fail(value);}catch(ReleaseUpdates.Problem expected){}
+  }
+  int[] count={0};
+  ReleaseUpdates.Source blocked=new ReleaseUpdates.Source(){
+   @Override String request(String url,java.io.File file)throws java.io.IOException{
+    count[0]++;throw new ReleaseUpdates.Problem("拒绝不受信任的跳转");
+   }
+  };
+  try{blocked.latest("1.0");fail();}catch(ReleaseUpdates.Problem ok){}
+  assertEquals(1,count[0]);
+  try{blocked.download(new JSONObject().put("name","1.3.49").put("id",33),new java.io.File(s.getCacheDir(),"test.apk"));fail();}
+  catch(ReleaseUpdates.Problem ok){}
+  assertEquals(2,count[0]);
+ }
+ @Test public void updateAssetFallback()throws Exception{
+  java.io.File file=new java.io.File(s.getCacheDir(),"partial.apk");
+  ReleaseUpdates.Source api=new ReleaseUpdates.Source(){
+   @Override String request(String url,java.io.File out)throws java.io.IOException{
+    assertSame(file,out);
+    if(url.equals(ReleaseUpdates.WEB+"download/v1.3.49/Qingjian.apk")){
+     java.nio.file.Files.write(out.toPath(),new byte[]{1,2,3,4});
+     throw new java.io.EOFException();
+    }
+    assertEquals(ReleaseUpdates.API+"assets/33",url);
+    java.nio.file.Files.write(out.toPath(),new byte[]{7,8});
+    return "";
+   }
+  };
+  api.download(new JSONObject().put("name","1.3.49").put("id",33),file);
+  assertArrayEquals(new byte[]{7,8},java.nio.file.Files.readAllBytes(file.toPath()));
+ }
+ @Test public void updateDiagnosisAndRetry()throws Exception{
+  assertTrue(ReleaseUpdates.failure("查询版本",new java.net.SocketTimeoutException()).contains("超时"));
+  assertTrue(ReleaseUpdates.failure("下载",new java.net.UnknownHostException()).contains("解析"));
+  assertTrue(ReleaseUpdates.failure("下载",new ReleaseUpdates.Status(429)).contains("限制"));
+  assertTrue(ReleaseUpdates.failure("下载",new javax.net.ssl.SSLException("internal")).contains("安全连接"));
+  assertFalse(ReleaseUpdates.failure("下载",new java.io.IOException("private")).contains("private"));
+  long last=1000;
+  s.db.prefs.edit().putLong("ghLast",last).putBoolean("ghFailed",true).apply();
+  assertFalse(ReleaseUpdates.due(s.db,last+120000));assertTrue(ReleaseUpdates.due(s.db,last+3600000));
+  s.db.prefs.edit().putBoolean("ghFailed",false).apply();
+  assertFalse(ReleaseUpdates.due(s.db,last+3600000));assertTrue(ReleaseUpdates.due(s.db,last+86400000));
+  // This suite uses Config.NONE, so explicitly supply the installed version.
+  android.content.pm.PackageInfo installed=s.getPackageManager().getPackageInfo(s.getPackageName(),0);
+  installed.versionName="1.3.49";Shadows.shadowOf(s.getPackageManager()).installPackage(installed);
+  s.db.prefs.edit().putString("ghCheckedBuild","0.9").putString("ghStatus","旧提示").apply();
+  ReleaseUpdates.foreground(s);assertFalse(s.db.prefs.contains("ghStatus"));
+  ReleaseUpdates.panel(s);frames(160);
+  tap(text(sheetView(),"浏览器下载最新版"));
+  assertEquals(ReleaseUpdates.WEB+"latest/download/Qingjian.apk",Shadows.shadowOf(s).getNextStartedActivity().getDataString());
+  dialog().dismiss();
+ }
+ @Test public void updateStorageAndErrors()throws Exception{
+  android.content.pm.PackageInfo pi=s.getPackageManager().getPackageInfo(s.getPackageName(),0);
+  pi.versionName="1.3.48";Shadows.shadowOf(s.getPackageManager()).installPackage(pi);
+  String hash=String.format(java.util.Locale.US,"%064d",42);
+  JSONObject info=new JSONObject().put("name","1.3.49").put("sha256",hash);
+  s.db.prefs.edit().putString("ghReady","1.3.49").putString("ghInfo",info.toString()).apply();
+  java.nio.file.Files.write(ReleaseUpdates.apk(s.db).toPath(),new byte[]{1});
+  ReleaseUpdates.Source src=new ReleaseUpdates.Source(){
+   @Override JSONObject latest(String v){return info;}
+   @Override void download(JSONObject meta,java.io.File file)throws Exception{throw new java.net.SocketTimeoutException();}
+  };
+  try{ReleaseUpdates.check(s.db,src);fail();}catch(ReleaseUpdates.Problem expected){
+   assertTrue(expected.getMessage(),expected.getMessage().contains("下载 1.3.49")&&expected.getMessage().contains("超时"));
+  }
+  assertFalse(s.db.prefs.contains("ghReady"));assertFalse(ReleaseUpdates.apk(s.db).exists());
+  ReleaseUpdates.Source down=new ReleaseUpdates.Source(){
+   @Override String request(String url,java.io.File file)throws java.io.IOException{throw new java.net.UnknownHostException();}
+  };
+  try{ReleaseUpdates.check(s.db,down);fail();}catch(ReleaseUpdates.Problem expected){
+   assertTrue(expected.getMessage(),expected.getMessage().contains("查询版本")&&expected.getMessage().contains("解析"));
+  }
+ }
 }
