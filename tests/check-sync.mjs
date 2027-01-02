@@ -90,8 +90,18 @@ try{
  assert.equal(d3.rows[0].note,'庄尾款');assert.equal(d3.rows[0].cents,28000);assert.equal(d3.rows[0].time,'15:08:00')
  assert.equal(d3.rows[0].category,'学习科研/AI/Gemini');assert.equal(d3.rows[0].project,'20270202 · 测试角色')
  assert.equal(d3.rows[0].reimbursable,true)
+ let cursor=d3.next
+ for(const project of ['测试角色','20240229 · 测试角色','20240229']){
+  assert.equal((await post({id:pcId,op:'edit',project},phone,'/edit'))[1].ok,true)
+  const echo=await changes(cursor)
+  assert.equal(echo.rows.length,1)
+  assert.equal(echo.rows[0].project,project)
+  assert.equal(echo.rows[0].category,'学习科研/AI/Gemini')
+  assert.equal(echo.rows[0].reimbursable,true)
+  cursor=echo.next
+ }
  assert.equal((await post({id:pcId,op:'edit',project:'',reimbursable:false},phone,'/edit'))[1].ok,true)
- const toggled=await changes(d3.next)
+ const toggled=await changes(cursor)
  assert.equal(toggled.rows[0].project,'');assert.equal(toggled.rows[0].reimbursable,false)
  const rr=(await post({id:pcId,op:'remove'},pair.token,'/edit'))[1];assert.equal(rr.ok,true)
  assert.equal((await post({id:pcId,op:'remove'},pair.token,'/edit'))[1].ok,true) // replay after a lost response

@@ -43,15 +43,19 @@ final class EntrySheets {
   TextView dateBtn=ui.label("不改  ▾",14,INK,true);
   ui.num(dateBtn);dateBtn.setBackground(ui.pressFillBg(WHITE,0x180d6b5d,12));ui.pressable(dateBtn);dateBtn.setPadding(ui.dp(10),0,ui.dp(10),0);dateBtn.setGravity(Gravity.CENTER_VERTICAL);dateBtn.setMinHeight(ui.dp(42));
   LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(0,ui.dp(42),1);dlp.leftMargin=ui.dp(8);dr.addView(dateBtn,dlp);
-  Calendar picked=Calendar.getInstance();
+  Calendar common=ui.selectionDate();
+  Calendar picked=common==null?Calendar.getInstance():common;
+  LinearLayout topic=ui.layout(true);
+  Runnable refreshEvent=()->ui.topics.chip(topic,project[0],date[0]==null?common:picked,true,n->project[0]=n);
   dateBtn.setOnClickListener(v->ui.chooseDate(picked,()->{
    date[0]=ui.fmt("yyyy-MM-dd",picked.getTime());
    dateBtn.setText("  "+date[0]+"  ▾");dateBtn.setTextColor(GREEN);
+   refreshEvent.run();
   }));
   body.addView(dr);ui.space(body,8);
   LinearLayout roles=ui.layout(false);
   ui.topics.batchRoles(roles,null,n->role[0]=n);body.addView(roles);
-  LinearLayout topic=ui.layout(true);ui.topics.chip(topic,null,picked,true,n->project[0]=n);body.addView(topic);
+  refreshEvent.run();body.addView(topic);
   ScrollView wrap=new ScrollView(ui);wrap.addView(body);
   Sheet panel=new Sheet(ui,"批量修改 "+ui.selected.size()+" 笔",null,wrap);
   Dialog d=panel.dialog;
@@ -153,7 +157,8 @@ final class EntrySheets {
  void editEntry(Entry e){
   LinearLayout body=ui.layout(false);body.setPadding(ui.dp(20),ui.dp(12),ui.dp(20),ui.dp(4));
   final String[] sel={e.category==null||e.category.isEmpty()?e.cat():e.category};
-  final String[] event={Topics.decodeEvent(ui.db,e.project)},role={Topics.decodeRole(ui.db,e.project)};
+  JSONObject types=Topics.typesFor(ui.db,e.project);
+  final String[] event={Topics.decodeEvent(types,e.project)},role={Topics.decodeRole(types,e.project)};
   final String[] selType={e.kind};
   Calendar day=ui.calendarFor(e.date);
   // 备注
@@ -192,7 +197,7 @@ final class EntrySheets {
    catIc.setCat(name,ui.catColor(name));catName.setText("  "+name+"  ▾");
    fillNoteSlot(noteSlot,note,sel[0],isIncomeKind(selType[0]),true,6);
   }));
-  topicRow.addView(topicSlot);ui.space(topicRow,8);topicRow.addView(claim);
+  ui.fill(topicRow,topicSlot);ui.space(topicRow,8);topicRow.addView(claim);
   body.addView(cr);body.addView(subs);body.addView(roles);body.addView(topicRow);ui.space(body,8);
   String[] clock={e.time};
   TextView dateBtn=ui.dateChip(day);

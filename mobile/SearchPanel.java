@@ -14,6 +14,7 @@ final class SearchPanel {
   String text=e.merchant+" "+e.category+" "+e.channel+" "+e.note+" "+e.project+" "+e.kind+" "+e.date;
   String key=term.toLowerCase(Locale.ROOT);
   if(text.toLowerCase(Locale.ROOT).contains(key))return true;
+  if(key.contains("·")&&Topics.display(e.category).toLowerCase(Locale.ROOT).contains(key))return true;
   String number=key.replace("¥","").replace("￥","").replace(",","");
   long fraction=e.cents%100;
   if(!number.isEmpty()&&(e.cents/100+"."+(fraction<10?"0":"")+fraction).contains(number))return true;

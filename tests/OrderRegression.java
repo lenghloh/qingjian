@@ -902,6 +902,7 @@ public class OrderRegression {
   s.topics.subForm("Cosplay","",n->{});find(sheetView(),EditText.class,null).setText("道具");tap(text(sheetView(),"保存"));
   assertTrue(Topics.subs(s.db,"Cosplay").contains("道具"));
   s.topics.subForm("Cosplay","道具",n->{});tap(text(sheetView(),"删除"));
+  assertTrue(Topics.subs(s.db,"Cosplay").contains("道具"));tap(text(sheetView(),"删除"));
   assertFalse(Topics.subs(s.db,"Cosplay").contains("道具"));
   for(boolean choose:new boolean[]{true,false}){
    s.addStep=2;s.addCat="Cosplay";s.addAmount="12";s.draw();frames(100);
@@ -996,6 +997,182 @@ public class OrderRegression {
   tap(text(s.col,"Gemini "+s.money(1600)));assertEquals(1,s.load().hits);
   assertEquals(e.category,s.load().list.get(0).category);assertNotNull(text(s.col,s.money(1600)));
   tap(text(s.col,"学习科研 › AI › Gemini ×"));assertEquals(3,s.load().hits);s.onBackPressed();assertEquals(4,s.load().hits);
+ }
+ @Test public void mixedDayAndSync()throws Exception{
+  Store d=s.db;
+  String cat="学习科研/AI/Gemini";
+  sample("mirror","2024-12-31","支出",cat,1400,"12:00");
+  sample("local","2025-01-01","支出",cat,1600,"11:00");
+  sample("other","2025-01-01","支出","学习科研/AI/Claude",700,"11:00");
+  Topics.put(d,"甲",false,java.util.Collections.emptyList(),false);
+  Topics.activate(d,"今天的活动");
+  d.editMirror(98,new JSONObject().put("project","甲").put("reimbursable",true),false);
+  s.query="学习科研 · AI · Gemini";s.allTime=true;
+  assertEquals(2,s.load().hits);s.selectAllMatching();assertEquals(2,s.selected.size());
+  s.batchEdit();View edit=sheetView();tap(text(edit,"归入活动 · 不改"));
+  assertNull(text(sheetView(),"今日自动归入"));tap(text(sheetView(),"按各笔日期归入"));
+  tap(text(edit,"应用"));
+  assertEquals("今天的活动",Topics.active(d));
+  assertEquals("20241231 · 甲",d.mirrorRow(98).getString("project"));
+  assertEquals("20250101",d.local("local").getString("project"));
+  assertEquals("",d.local("other").optString("project"));
+  JSONObject old=d.mirrorRow(98).put("project","旧活动").put("reimbursable",false);
+  d.applyPage(new JSONObject().put("rows",new org.json.JSONArray().put(old)).put("next",15),true);
+  assertEquals("20241231 · 甲",d.mirrorRow(98).getString("project"));
+  assertTrue(d.mirrorRow(98).getBoolean("reimbursable"));assertEquals(cat,d.mirrorRow(98).getString("category"));
+  assertEquals(1600,s.load().gross);assertEquals(2,s.load().hits);
+ }
+ @Test public void roleOrderAndEdit()throws Exception{
+  Store d=s.db;
+  sample("mirror",s.ym()+"-02","支出","cos/服饰/外套",1400,"12:00");
+  sample("local",s.ym()+"-01","支出","cos/服饰/鞋子",1600,"11:00");
+  d.editMirror(98,new JSONObject().put("project","甲"),false);
+  d.updateLocal("local",d.local("local").put("project","拍摄 · 甲"));
+  Topics.Book b=s.topics.load("甲");assertEquals(2,b.rows.size());assertFalse(b.event("甲"));
+  assertEquals(1400L,(long)b.totals.get("甲").groups.get("cos · 服饰 · 外套"));
+  assertEquals(1600L,(long)b.totals.get("拍摄").groups.get("cos"));assertEquals(3000,b.perUse("甲"));
+  s.entrySheets.editEntry(b.rows.get(1));View edit=sheetView();
+  tap(text((View)text(edit,"# 拍摄").getParent(),"×"));assertTrue(dialog().isShowing());assertNotNull(text(edit,"# 活动"));
+  CheckBox box=(CheckBox)text(edit,"可报销");assertFalse(box.isChecked());box.toggle();assertTrue(box.isChecked());tap(text(edit,"保存"));
+  assertEquals("甲",d.local("local").getString("project"));assertTrue(d.local("local").getBoolean("reimbursable"));
+  b=s.topics.load("甲");assertEquals(2,b.totals.get("甲").count);assertEquals(1400,b.totals.get("甲").cost);
+  assertEquals(0,b.events("甲").size());assertEquals(0,b.perUse("甲"));
+ }
+ @Test public void rollbackDateConflict()throws Exception{
+  Store d=s.db;
+  sample("mirror","2024-02-28","支出","交通",200,"12:00");
+  sample("local","2024-02-29","支出","交通",300,"10:00");
+  Topics.put(d,"20240229",false,java.util.Collections.emptyList(),false);
+  java.util.List<String> ids=java.util.Arrays.asList("#98","L:local");
+  assertEquals(-1,s.mutateRows(ids,new JSONObject().put("note","调整"),false,Topics.EACH_DAY,null,true));
+  assertEquals("",d.mirrorRow(98).optString("project"));assertEquals("",d.mirrorRow(98).optString("note"));
+  assertEquals("",d.local("local").optString("note"));assertEquals(0,d.count("SELECT count(*) FROM edits"));
+ }
+ @Test public void incomeDrillDays()throws Exception{
+  sample("mirror","2024-02-29","收入","稿费/漫画/短篇",1200,"12:00");
+  sample("long","2024-02-29","收入","稿费/漫画/长篇",2000,"10:00");
+  sample("plain","2024-02-29","收入","稿费/漫画",700,"10:00");
+  sample("charge","2024-02-29","支出","稿费/漫画/短篇",500,"10:00");
+  sample("next","2024-03-01","收入","稿费/漫画/短篇",400,"09:00");
+  s.month=s.calendarFor("2024-02-29");s.home(1);s.statsIncome=true;
+  for(int period:new int[]{Screen.DAILY,Screen.MONTHLY,Screen.YEARLY}){
+   s.period=period;s.filter="稿费";s.subFilter="漫画";s.thirdFilter="短篇";
+   Screen.Report a=s.load();boolean year=period==Screen.YEARLY;
+   assertEquals(year?1600:1200,(long)a.thirds.get("短篇"));assertEquals(year?2:1,a.hits);
+   assertEquals(year?4300:3900,(long)a.parts.get("漫画"));assertEquals(700,(long)a.thirds.get(Topics.NONE));
+   assertEquals(500,a.gross);
+  }
+ }
+ @Test public void autoLinksFollowRows()throws Exception{
+  Store d=s.db;
+  for(String r:new String[]{"甲","乙"})Topics.put(d,r,false,java.util.Collections.emptyList(),false);
+  Topics.put(d,"展会",true,java.util.Collections.singletonList("乙"),false);
+  sample("gear",s.ym()+"-01","支出","cos/服饰/外套",1600,"10:00");
+  d.updateLocal("gear",d.local("gear").put("project","展会 · 甲"));
+  Topics.Book book=s.topics.load("展会");assertEquals(2,book.roles("展会").size());
+  s.topics.form(book,"展会",n->{});tap(text(sheetView(),"保存"));
+  s.selected.add("L:gear");s.applyBatchEdit("",null,null,false,"外拍",null);
+  book=s.topics.load("甲");assertEquals(java.util.Collections.singletonList("外拍"),book.events("甲"));
+  assertEquals(1600,book.perUse("甲"));assertEquals(java.util.Collections.singletonList("乙"),book.roles("展会"));
+ }
+ @Test public void batchDateCard()throws Exception{
+  sample("mirror","2024-02-29","支出","cos/假发",1400,"12:00");
+  sample("local","2024-02-29","支出","cos/服饰/外套",1600,"11:00");
+  s.selected.add("#98");s.selected.add("L:local");s.batchEdit();View edit=sheetView();
+  tap(text(edit,"归入活动 · 不改"));tap(text(sheetView(),"20240229"));tap(text(edit,"应用"));
+  assertEquals("20240229",s.db.local("local").getString("project"));
+  assertEquals("20240229",s.db.mirrorRow(98).getString("project"));
+  assertEquals("cos/服饰/外套",s.db.local("local").getString("category"));
+ }
+ @Test public void partialProject()throws Exception{
+  Store d=s.db;
+  sample("mirror",s.ym()+"-01","支出","cos/道具/杖",2100,"12:00");
+  sample("local",s.ym()+"-02","支出","cos/服饰/外套",1600,"11:00");
+  d.editMirror(98,new JSONObject().put("project","外拍 · 甲"),false);
+  d.updateLocal("local",d.local("local").put("project","乙场 · 乙"));
+  s.selected.add("#98");s.selected.add("L:local");s.applyBatchEdit("",null,null,false,"",null);
+  assertEquals("甲",d.mirrorRow(98).getString("project"));assertEquals("乙",d.local("local").getString("project"));
+  assertFalse(s.topics.load("甲").event("甲"));assertFalse(s.topics.load("乙").event("乙"));
+  s.selected.add("#98");s.selected.add("L:local");s.applyBatchEdit("",null,null,false,"新场",null);
+  assertEquals("新场 · 甲",d.mirrorRow(98).getString("project"));assertEquals("新场 · 乙",d.local("local").getString("project"));
+ }
+ @Test public void batchKeepTransfer()throws Exception{
+  sample("mirror",s.ym()+"-01","转账","其他",2100,"12:00");
+  sample("local",s.ym()+"-01","还款","其他",1600,"11:00");
+  sample("expense",s.ym()+"-01","支出","交通",900,"11:00");
+  s.selected.add("#98");s.selected.add("L:local");s.selected.add("L:expense");
+  s.applyBatchEdit("",null,"其他/资金/往来",false);
+  assertEquals("还款",s.db.local("local").getString("type"));assertEquals("转账",s.db.mirrorRow(98).getString("type"));
+  assertEquals("其他/资金/往来",s.db.mirrorRow(98).getString("category"));assertEquals(900,s.load().cost);
+ }
+ @Test public void drillAfterEdit()throws Exception{
+  sample("mirror",s.ym()+"-01","支出","软件/AI/Gemini",2100,"12:00");
+  sample("local",s.ym()+"-01","支出","软件/AI/Claude",1600,"11:00");
+  sample("cloud",s.ym()+"-02","支出","软件/云盘",900,"11:00");
+  s.home(1);s.filter="软件";s.subFilter="AI";s.thirdFilter="Gemini";
+  s.saveEdit(s.load().list.get(0),new JSONObject().put("reimbursable",true));
+  assertEquals("",s.thirdFilter);assertEquals("AI",s.subFilter);assertEquals(1,s.load().hits);
+  s.saveEdit(s.load().list.get(0),new JSONObject().put("category","交通/公交"));
+  assertEquals("",s.subFilter);assertEquals("软件",s.filter);assertEquals(1,s.load().hits);
+  s.saveEdit(s.load().list.get(0),new JSONObject().put("category","交通/公交"));
+  assertEquals("",s.filter);assertEquals(2500,s.load().gross);
+ }
+ @Test public void distinctNoTag()throws Exception{
+  sample("plain",s.ym()+"-02","收入","稿酬",800,"11:00");
+  sample("named",s.ym()+"-02","收入","稿酬/未细分",100,"10:00");
+  s.home(1);s.statsIncome=true;s.filter="稿酬";s.draw();
+  assertEquals(2,s.load().parts.size());tap(text(s.col,"未细分 "+s.money(800)));
+  assertEquals(1,s.load().hits);assertEquals(800,s.load().list.get(0).cents);
+ }
+ @Test public void preventRoleCollision()throws Exception{
+  for(String r:new String[]{"甲","乙"})Topics.put(s.db,r,false,java.util.Collections.emptyList(),false);
+  s.topics.roleForm("甲",n->{});tagInput("乙");
+  assertTrue(Topics.activeRoles(s.db).contains("甲"));assertTrue(dialog().isShowing());dialog().dismiss();
+  sample("mirror",s.ym()+"-01","支出","摄影",2100,"12:00");
+  s.db.editMirror(98,new JSONObject().put("project","外拍"),false);
+  s.topics.roleForm("",n->{});tagInput("外拍");
+  assertTrue(s.topics.load("外拍").event("外拍"));
+ }
+ @Test public void autoTodayOnly()throws Exception{
+  Topics.activate(s.db,"展会");s.addDate=s.calendarFor("2024-02-29");s.addRole="甲";
+  assertEquals("甲",s.chosenProject());s.addProject="展会";assertEquals("展会 · 甲",s.chosenProject());
+  s.addProject=null;s.addDate=java.util.Calendar.getInstance();assertEquals("展会 · 甲",s.chosenProject());
+  String code=Topics.todayCode();Topics.put(s.db,code,true,java.util.Collections.singletonList("甲"),true);
+  s.topics.pick(false,null);tap(text(sheetView(),"今日 "+code+" 自动归入"));
+  assertEquals(code,Topics.active(s.db));assertEquals(1,s.topics.load(code).roles(code).size());
+ }
+ @Test public void keepTaggedPayment()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,false).putBoolean("active",true).apply();
+  PayReview.accept(d,true,"pay","支付宝",t,t,new String[]{"26","","待分类"});
+  d.updateLocal("pay",d.local("pay").put("category","餐饮/午饭/面食").put("project","外拍 · 甲"));
+  PayReview.accept(d,false,"late","支付宝",t,t,new String[]{"26","面馆","餐饮"});
+  assertEquals("面馆",d.local("pay").getString("merchant"));assertEquals("餐饮/午饭/面食",d.local("pay").getString("category"));
+  assertEquals("外拍 · 甲",d.local("pay").getString("project"));assertEquals(1,s.load().count);
+ }
+ @Test public void presetDeletionSticks(){
+  Store d=s.db;
+  Topics.setSubs(d,"cos",java.util.Collections.singletonList("假发"));
+  Topics.setSubs(d,"cos/假发",java.util.Collections.singletonList("造型"));
+  Topics.copyTree(d,"cos","Cosplay");
+  assertEquals(java.util.Collections.singletonList("假发"),Topics.subs(d,"Cosplay"));
+  assertEquals(java.util.Collections.singletonList("造型"),Topics.subs(d,"Cosplay/假发"));
+  Topics.setSubs(d,"饮品",java.util.Collections.singletonList("奶茶"));
+  Topics.copyTree(d,"饮料","饮品");
+  assertEquals(java.util.Collections.singletonList("奶茶"),Topics.subs(d,"饮品"));
+  Topics.setSubs(d,"学习科研/AI",java.util.Collections.emptyList());
+  Topics.copyTree(d,"学习科研","软件");
+  assertTrue(Topics.subs(d,"软件/AI").isEmpty());
+ }
+ @Test public void tagRestoreAndRename(){
+  Topics.copyTree(s.db,"自设","饮品");
+  assertTrue(Topics.subs(s.db,"饮品").contains("咖啡"));
+  Topics.setSubs(s.db,"饮品",java.util.Collections.singletonList("茶"));
+  Topics.setSubs(s.db,"饮品/茶",java.util.Collections.emptyList());
+  Topics.setSubs(s.db,"茶铺",java.util.Arrays.asList("茶","奶盖"));
+  Topics.setSubs(s.db,"茶铺/茶",java.util.Collections.singletonList("红茶"));
+  Topics.copyTree(s.db,"茶铺","饮品");
+  assertTrue(Topics.subs(s.db,"饮品/茶").isEmpty());assertTrue(Topics.subs(s.db,"饮品").contains("奶盖"));
  }
  @Test public void batchRoles()throws Exception{
   Store d=s.db;

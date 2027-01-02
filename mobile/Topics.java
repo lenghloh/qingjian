@@ -1,6 +1,7 @@
 package cn.qingjian.book;
 
 import android.content.Context;
+import android.database.Cursor;
 import android.view.*;
 import android.widget.*;
 import android.text.TextUtils;
@@ -12,6 +13,7 @@ import static cn.qingjian.book.Screen.*;
 
 final class Topics {
  static final String SEP=" · ";
+ static final String EACH_DAY="\u0002"; // Only in a batch draft, never stored in a bill.
  final Screen u;
  Topics(Screen screen){u=screen;}
  static String parent(String name){return name==null?"":name.split("/",2)[0];}
@@ -23,6 +25,13 @@ final class Topics {
   List<String> parts=segments(path);
   return parts.size()>index?parts.get(index):"";
  }
+ // A missing level is distinct from a legacy or imported tag named 未细分.
+ static final String NONE="\u0001";
+ static String group(String path,int depth){
+  String value=level(path,depth);
+  return value.isEmpty()?NONE:value;
+ }
+ static String groupLabel(String key){return NONE.equals(key)?"未细分":"未细分".equals(key)?"未细分（标签）":key;}
  static String sub(String name){return name!=null&&name.contains("/")?name.substring(name.indexOf('/')+1):"";}
  static boolean isCos(String name){String p=parent(name);return "Cosplay".equalsIgnoreCase(p)||"cos".equalsIgnoreCase(p);}
  static String dateCode(Calendar day){
@@ -82,8 +91,26 @@ final class Topics {
   d.prefs.edit().putString("subCats."+path,new JSONArray(values).toString()).apply();
  }
  static void copyTree(Store d,String from,String to){
-  List<String> list=subs(d,from);setSubs(d,to,list);
-  for(String child:list)setSubs(d,to+"/"+child,subs(d,from+"/"+child));
+  boolean existing=d.prefs.contains("subCats."+to);
+  List<String> source=subs(d,from),presets=defaults(to);
+  LinkedHashSet<String> list=new LinkedHashSet<>();
+  if(existing)list.addAll(subs(d,to));
+  // Keep a customised target intact. On first use only seed presets that
+  // weren't already offered and removed under the old name (e.g. cos → Cosplay).
+  for(String child:source){
+   String dest=to+"/"+child;
+   if(existing&&!list.contains(child)&&(presets.contains(child)||d.prefs.contains("subCats."+dest)))continue;
+   list.add(child);
+   if(!d.prefs.contains("subCats."+dest)){
+    List<String> children=subs(d,from+"/"+child);
+    if(d.prefs.contains("subCats."+from+"/"+child))setSubs(d,dest,children);
+   }
+  }
+  if(!existing){
+   List<String> prior=defaults(from);
+   for(String n:presets)if(!prior.contains(n))list.add(n);
+  }
+  setSubs(d,to,new ArrayList<>(list));
  }
  static Set<String> noteLabels(Store d,String path){
   Set<String> labels=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -94,6 +121,41 @@ final class Topics {
  }
  static JSONObject metadata(Store d){
   try{return new JSONObject(d.prefs.getString("projectMeta","{}"));}catch(JSONException e){return new JSONObject();}
+ }
+ // A restored ledger can have combined projects but no local role catalogue.
+ // Use only explicit pairs as evidence. Never reinterpret an existing event
+ // or archive flag, and remember the role before the last pair is split.
+ static JSONObject projectTypes(Store d){
+  JSONObject meta=metadata(d);
+  Set<String> events=new HashSet<>(),roles=new LinkedHashSet<>();
+  try(Cursor c=d.getReadableDatabase().rawQuery("SELECT DISTINCT project FROM mirror WHERE instr(project,?)>0",new String[]{SEP})){
+   while(c.moveToNext())collectPair(c.getString(0),events,roles);
+  }
+  try(Cursor c=d.getReadableDatabase().rawQuery("SELECT data FROM entries WHERE "+Store.LOCAL_ROWS+" AND instr(data,?)>0",new String[]{SEP})){
+   while(c.moveToNext())try{collectPair(new JSONObject(c.getString(0)).optString("project"),events,roles);}catch(JSONException ignored){}
+  }
+  return rememberTypes(d,meta,events,roles);
+ }
+ private static JSONObject rememberTypes(Store d,JSONObject meta,Set<String> events,Set<String> roles){
+  boolean changed=false;
+  for(String r:roles)if(!meta.has(r)&&!events.contains(r))try{
+   meta.put(r,new JSONObject().put("kind","role"));changed=true;
+  }catch(JSONException ignored){}
+  if(changed)d.prefs.edit().putString("projectMeta",meta.toString()).apply();
+  return meta;
+ }
+ static void collectPair(String raw,Set<String> events,Set<String> roles){
+  int at=raw.indexOf(SEP);
+  if(at<=0||at!=raw.lastIndexOf(SEP))return;
+  String e=raw.substring(0,at).trim(),r=raw.substring(at+SEP.length()).trim();
+  if(!e.isEmpty()&&!r.isEmpty()){events.add(e);roles.add(r);}
+ }
+ static JSONObject typesFor(Store d,String raw){
+  JSONObject meta=metadata(d);
+  if(raw==null||raw.isEmpty()||meta.has(raw))return meta;
+  int i=raw.indexOf(SEP);
+  if(i>=0&&meta.has(raw.substring(i+SEP.length()).trim()))return meta;
+  return projectTypes(d);
  }
  static ArrayList<String> activeRoles(Store d){
   JSONObject meta=metadata(d);
@@ -111,6 +173,7 @@ final class Topics {
   return isCos(p)||"妆造".equals(p)||"摄影".equals(p);
  }
  static String today(){return java.time.LocalDate.now().toString();}
+ static String activeFor(Store d,String date){return today().equals(date)?active(d):"";}
  static String active(Store d){
   String name=d.prefs.getString("activeProject","");
   if(name.isEmpty())return "";
@@ -118,13 +181,22 @@ final class Topics {
   if(today().equals(d.prefs.getString("activeProjectDay",""))&&(m==null||("event".equals(m.optString("kind"))&&!m.optBoolean("archived"))))return name;
   activate(d,"");return "";
  }
- static void ensureEvent(Store d,String name){
-  if(name==null||name.isEmpty())return;
-  if(!metadata(d).has(name))try{put(d,name,true,Collections.emptyList(),false);}catch(JSONException ignored){}
+ static boolean ensureEvent(Store d,String name){
+  if(name==null||name.isEmpty())return false;
+  JSONObject item=metadata(d).optJSONObject(name);
+  if(item!=null&&"role".equals(item.optString("kind")))return false;
+  if(item==null||item.optBoolean("archived"))try{
+   put(d,name,true,item==null?Collections.emptyList():names(item.optJSONArray("roles")),false);
+  }catch(JSONException ignored){return false;}
+  return true;
  }
  static void activate(Store d,String name){
-  if(name!=null&&!name.isEmpty())ensureEvent(d,name);
+  if(name!=null&&!name.isEmpty()&&!ensureEvent(d,name))return;
   d.prefs.edit().putString("activeProject",name==null?"":name).putString("activeProjectDay",name==null||name.isEmpty()?"":today()).apply();
+ }
+ boolean useDate(String code){
+  if(ensureEvent(u.db,code))return true;
+  u.say("该日期名称已用于角色，请选择自定义活动");return false;
  }
  static void put(Store d,String name,boolean event,Collection<String> roles,boolean archived)throws JSONException{
   JSONObject meta=metadata(d),item=new JSONObject().put("kind",event?"event":"role")
@@ -195,12 +267,19 @@ final class Topics {
  LinearLayout body(){
   LinearLayout b=u.layout(false);b.setPadding(u.pad,u.dp(8),u.pad,u.dp(10));return b;
  }
+ void deleteTag(String path,String name,Runnable done){
+  Sheet.confirm(u,"删除「"+name+"」？","下级选项也会移除，历史账单不变。","删除",()->{
+   List<String> list=subs(u.db,path);list.remove(name);setSubs(u.db,path,list);
+   if(!path.contains("/"))setSubs(u.db,path+"/"+name,Collections.emptyList());
+   done.run();
+  });
+ }
  void subForm(String parent,String old,Consumer<String> done){
   if(segments(parent).size()>2)return;
   ArrayList<String> values=subs(u.db,parent);
   LinearLayout b=body();EditText input=field("子分类名称",old);b.addView(input);
   Sheet p=new Sheet(u,old.isEmpty()?"新增子分类":"编辑子分类",parent,b);
-  if(!old.isEmpty())p.action("删除",false,()->{values.remove(old);setSubs(u.db,parent,values);setSubs(u.db,parent+"/"+old,Collections.emptyList());done.accept("");});
+  if(!old.isEmpty())p.action("删除",false,()->deleteTag(parent,old,()->done.accept("")));
   p.button("保存",true).setOnClickListener(v->{
    String n=input.getText().toString().trim();
    if(n.isEmpty()||n.equals("未细分")||n.length()>16||n.matches(".*[/／·\\p{Cntrl}].*")||!old.equals(n)&&values.contains(n)){input.setError("请填写不重复的名称，最多 16 个字，不含斜杠");return;}
@@ -215,13 +294,16 @@ final class Topics {
  void roleForm(String old,Consumer<String> done){
   LinearLayout b=body();EditText input=field("角色名称（如 昔涟、遐蝶）",old);b.addView(input);
   boolean fresh=old==null||old.isEmpty();
-  Sheet p=new Sheet(u,fresh?"新增角色":"编辑角色","角色显示在子标签中，可与活动同时选择",b);
+  Sheet p=new Sheet(u,fresh?"新增角色":"编辑角色",fresh?"角色显示在子标签中，可与活动同时选择":"改名或移除会归档原角色，历史账单保留原名。",b);
   if(!fresh)p.action("移除角色",false,()->{removeMeta(u.db,old);done.accept("");});
   p.button("保存",true).setOnClickListener(v->{
    String n=input.getText().toString().trim();
    if(n.isEmpty()||n.length()>20||n.matches(".*[/／·\\p{Cntrl}].*")){input.setError("请填写角色名称，最多 20 个字");return;}
-   JSONObject meta=metadata(u.db);
-   if(!n.equals(old)&&((meta.has(n)&&"event".equals(meta.optJSONObject(n).optString("kind")))||n.matches("[0-9]{8}"))){input.setError("该名称已用作活动名");return;}
+   if(!n.equals(old)){
+    Book book=load("");
+    if(n.matches("[0-9]{8}")||book.totals.containsKey(n)&&book.event(n)){input.setError("该名称已用作活动名");return;}
+    if(book.totals.containsKey(n)&&(!fresh||!book.archived(n))){input.setError("已有同名角色，请换一个名称");return;}
+   }
    try{
     if(!fresh&&!old.equals(n))removeMeta(u.db,old);
     put(u.db,n,false,Collections.emptyList(),false);
@@ -269,11 +351,7 @@ final class Topics {
     });
     u.m().settingsRow(menu,"删除",x->{
      panel.dialog.dismiss();
-     Sheet.confirm(u,"删除「"+n+"」？","下级选项也会移除，历史账单不变。","删除",()->{
-      List<String> list=subs(u.db,path);list.remove(n);setSubs(u.db,path,list);
-      if(!third)setSubs(u.db,full,Collections.emptyList());
-      choose.accept(on?path:value);
-     });
+     deleteTag(path,n,()->choose.accept(on?path:value));
     });
     panel.dialog.show();return true;
    });
@@ -303,7 +381,7 @@ final class Topics {
   Consumer<String> choose=n->{
    String next=n==null?"":n.trim();
    pick.accept(next);
-   roleRow(host,cat,next,pick);
+   roleRow(host,cat,next,pick,force);
   };
   for(String n:roles){
    boolean on=n.equals(cur);
@@ -335,7 +413,8 @@ final class Topics {
  void chip(LinearLayout slot,String name,Calendar day,boolean batch,Consumer<String> change){
   slot.removeAllViews();boolean selected=name!=null&&!name.isEmpty();
   Consumer<String> update=n->{change.accept(n);chip(slot,n,day,batch,change);};
-  TextView label=pill(selected?"# "+name:batch?(name==null?"归入活动 · 不改":"清除活动"):"# 活动",selected,v->pickEvent(day,batch,update));
+  String caption=batch&&EACH_DAY.equals(name)?day==null?"按各笔日期":dateCode(day):name;
+  TextView label=pill(selected?"# "+caption:batch?(name==null?"归入活动 · 不改":"清除活动"):"# 活动",selected,v->pickEvent(day,batch,update));
   label.setMaxWidth(u.dp(batch?190:selected?106:78));
   if(selected){
    LinearLayout box=u.layout(true);box.setBackground(u.box(GREEN,18));
@@ -358,12 +437,14 @@ final class Topics {
    focus=name;meta=metadata(d);
    for(Iterator<String> it=meta.keys();it.hasNext();)totals.put(it.next(),new Total());
   }
-  boolean event(String n){JSONObject m=meta.optJSONObject(n);return m==null?!roleEvents.containsKey(n):!"role".equals(m.optString("kind"));}
+  boolean event(String n){JSONObject m=meta.optJSONObject(n);return m==null?eventRoles.containsKey(n)||!roleEvents.containsKey(n):!"role".equals(m.optString("kind"));}
   boolean archived(String n){JSONObject m=meta.optJSONObject(n);return m!=null&&m.optBoolean("archived");}
-  ArrayList<String> roles(String n){
-   LinkedHashSet<String> set=new LinkedHashSet<>();
+  LinkedHashSet<String> manualRoles(String n){
    JSONObject m=meta.optJSONObject(n);
-   if(m!=null)set.addAll(names(m.optJSONArray("roles")));
+   return new LinkedHashSet<>(names(m==null?null:m.optJSONArray("roles")));
+  }
+  ArrayList<String> roles(String n){
+   LinkedHashSet<String> set=manualRoles(n);
    if(eventRoles.containsKey(n))set.addAll(eventRoles.get(n));
    return new ArrayList<>(set);
   }
@@ -385,11 +466,26 @@ final class Topics {
     if(e.category==null)e.category="待分类";
     rows.add(e);
    }
-   if(e.reimbursable&&!include)return;
    t.count++;if(t.date.compareTo(e.date)<0)t.date=e.date;
-   if(!"支出".equals(e.kind))return;
-   t.cost+=e.cents;String group=event(key)||sub(e.category).isEmpty()?e.cat():display(e.category);
-   t.groups.put(group,t.groups.getOrDefault(group,0L)+e.cents);
+   if(!"支出".equals(e.kind)||e.reimbursable&&!include)return;
+   t.cost+=e.cents;
+   String path=TextUtils.isEmpty(e.category)?e.cat():e.category;
+   t.groups.put(path,t.groups.getOrDefault(path,0L)+e.cents);
+  }
+  // An imported role-only row may precede the pair that identifies it.
+  // Resolve grouping once, after the same pass over local and mirrored rows.
+  void finish(Store d){
+   rememberTypes(d,meta,eventRoles.keySet(),roleEvents.keySet());
+   for(Map.Entry<String,Total> item:totals.entrySet()){
+    boolean byParent=event(item.getKey());
+    Map<String,Long> groups=item.getValue().groups;
+    if(groups.isEmpty())continue;
+    Map<String,Long> paths=new LinkedHashMap<>(groups);groups.clear();
+    for(Map.Entry<String,Long> path:paths.entrySet()){
+     String key=byParent?parent(path.getKey()):display(path.getKey());
+     groups.put(key,groups.getOrDefault(key,0L)+path.getValue());
+    }
+   }
   }
   void add(Entry e,boolean include){
    String raw=e.project;if(raw==null||raw.isEmpty())return;
@@ -410,31 +506,37 @@ final class Topics {
  Book load(String focus){
   Report report=new Report();report.include=u.db.includeReimbursable();report.book=new Book(u.db,focus);
   u.loadRange(report,new String[]{"0000-00-00","9999-99-99"});
+  report.book.finish(u.db);
   report.book.rows.sort((x,y)->(y.date+y.time).compareTo(x.date+x.time));return report.book;
  }
  // 单笔/批量选择活动：默认顶部一键使用当天日期活动（如 20270202），无需每次手动创建
  void pickEvent(Calendar day,boolean batch,Consumer<String> select){
   Book book=load("");
-  String defCode=dateCode(day),today=todayCode();
-  LinearLayout b=body();Sheet p=new Sheet(u,"归入活动","未填写名称时默认以日期 "+defCode+" 作为活动",b);
+  boolean mixed=batch&&day==null;
+  String defCode=mixed?"":dateCode(day),today=todayCode();
+  LinearLayout b=body();Sheet p=new Sheet(u,"归入活动",mixed?"选中的账单跨越了多个日期":"未填写名称时默认以日期 "+defCode+" 作为活动",b);
   LinearLayout cards=u.layout(false);
   // 顶部快捷：默认日期活动（1 键选中 / 1 键开启今日自动归入）
   LinearLayout quick=u.layout(true);quick.setPadding(u.pad,u.dp(12),u.pad,u.dp(12));
   quick.setBackground(u.pressFillBg(MINT,MINT_DEEP,16));
   LinearLayout qText=u.layout(false);
-  TextView code=u.label(defCode,15,GREEN_DARK,true);qText.addView(code);code.setOnClickListener(v->quick.performClick());
-  qText.addView(u.label(defCode.equals(today)?"今天默认活动 · 点选直接归入":"所选日期活动 · 点选直接归入",12,SUB,false));
+  TextView code=u.label(mixed?"按各笔日期归入":defCode,15,GREEN_DARK,true);qText.addView(code);code.setOnClickListener(v->quick.performClick());
+  qText.addView(u.label(mixed?"每笔使用自己的日期活动":defCode.equals(today)?"今天默认活动 · 点选直接归入":"所选日期活动 · 点选直接归入",12,SUB,false));
   u.fill(quick,qText);
-  if(defCode.equals(today)){
+  if(!batch&&defCode.equals(today)){
    boolean isActive=defCode.equals(active(u.db));
    quick.addView(pill(isActive?"结束自动":"今日自动归入",isActive,v->{
+    if(!isActive&&!useDate(defCode))return;
     activate(u.db,isActive?"":defCode);
     p.dialog.dismiss();
     if(!isActive)select.accept(defCode);
     else if(u.addProject==null&&u.addStep==2)u.draw();
    }));
   }
-  quick.setOnClickListener(v->{ensureEvent(u.db,defCode);p.dialog.dismiss();select.accept(defCode);});
+  quick.setOnClickListener(v->{
+   if(!batch&&!useDate(defCode))return;
+   p.dialog.dismiss();select.accept(batch?EACH_DAY:defCode);
+  });
   u.pressable(quick);cards.addView(quick);u.space(cards,10);
 
   int count=0;
@@ -448,7 +550,7 @@ final class Topics {
    if(t.count>0)text.addView(u.label(t.count+" 笔"+(t.date.isEmpty()?"":" · "+t.date),12,MUTED,false));
    u.fill(line,text);
    boolean isActive=n.equals(active(u.db));
-   line.addView(pill(isActive?"结束":"今日自动归入",isActive,v->{
+   if(!batch)line.addView(pill(isActive?"结束":"今日自动归入",isActive,v->{
     if(!book.meta.has(n))ensureEvent(u.db,n);
     activate(u.db,isActive?"":n);
     p.dialog.dismiss();
@@ -503,6 +605,7 @@ final class Topics {
    if(!archived[0]){
     boolean todayOn=today.equals(active(u.db));
     eHead.addView(pill(todayOn?"结束今日 "+today:"今日 "+today+" 自动归入",todayOn,v->{
+     if(!todayOn&&!useDate(today))return;
      activate(u.db,todayOn?"":today);p.dialog.dismiss();u.draw();
     }));
    }
@@ -537,16 +640,16 @@ final class Topics {
  void form(Book book,String current,boolean defaultEvent,String defaultDateCode,Consumer<String> done){
   boolean fresh=current.isEmpty();boolean[] event={fresh?defaultEvent:book.event(current)};
   LinearLayout b=body();
-  EditText name=field(event[0]?"留空默认使用日期（如 "+defaultDateCode+"）":"角色名称",current);
+  EditText name=field(event[0]?(defaultDateCode.isEmpty()?"活动名称":"留空默认使用日期（如 "+defaultDateCode+"）"):"角色名称",current);
   if(fresh)b.addView(name);
   Sheet p=new Sheet(u,fresh?(event[0]?"新建活动":"新建角色"):current,null,b);
-  LinkedHashSet<String> roles=new LinkedHashSet<>(book.roles(current));
+  LinkedHashSet<String> roles=book.manualRoles(current);
   LinearLayout opts=u.layout(true),links=u.layout(false);u.space(b,10);b.addView(opts);b.addView(links);
   Runnable[] render={null};
   render[0]=()->{
    opts.removeAllViews();links.removeAllViews();
    if(fresh&&!defaultEvent){
-    name.setHint(event[0]?"留空默认使用日期（如 "+defaultDateCode+"）":"角色名称");
+    name.setHint(event[0]?(defaultDateCode.isEmpty()?"活动名称":"留空默认使用日期（如 "+defaultDateCode+"）"):"角色名称");
     for(boolean ev:new boolean[]{false,true}){
      if(ev)u.space(opts,6);
      TextView t=pill(ev?"单次活动":"角色",event[0]==ev,v->{event[0]=ev;render[0].run();});
@@ -554,11 +657,16 @@ final class Topics {
     }
    }
    if(!event[0])return;
+   if(book.eventRoles.containsKey(current)){
+    u.space(links,8);links.addView(u.label("随账单关联的角色会自动更新，点选后固定关联。",12,MUTED,false));
+   }
    u.space(links,12);links.addView(u.label("出镜角色 · 可选（多选）",13,SUB,true));u.space(links,8);
    FlowWrap wrap=new FlowWrap(u,u.dp(8),u.dp(8));
    for(String n:book.sorted())if(!book.event(n)&&!book.archived(n)){
     boolean on=roles.contains(n);
-    TextView cb=pill(n,on,v->{if(roles.contains(n))roles.remove(n);else roles.add(n);render[0].run();});
+    boolean linked=book.eventRoles.containsKey(current)&&book.eventRoles.get(current).contains(n);
+    String caption=linked&&!on?n+" · 随账单":n;
+    TextView cb=pill(caption,on,v->{if(roles.contains(n))roles.remove(n);else roles.add(n);render[0].run();});
     wrap.addView(cb);
    }
    wrap.addView(pill("+ 角色",false,v->roleForm("",nr->{if(!nr.isEmpty()){roles.add(nr);book.totals.putIfAbsent(nr,new Total());try{book.meta.put(nr,new JSONObject().put("kind","role"));}catch(JSONException ignored){}render[0].run();}})));
@@ -571,14 +679,15 @@ final class Topics {
   p.button("保存",true).setOnClickListener(v->{
    String n=name.getText().toString().trim();
    if(fresh&&event[0]&&n.isEmpty())n=defaultDateCode;
+   if(fresh&&!event[0]&&n.matches("[0-9]{8}")){name.setError("日期名称保留给活动");return;}
    if(fresh&&event[0]&&n.equals(defaultDateCode)&&book.totals.containsKey(n)){
     if(!book.event(n)){name.setError("该名称已用作角色名");return;}
-    roles.addAll(book.roles(n));
+    roles.addAll(book.manualRoles(n));
    }
    if(fresh&&(n.isEmpty()||n.length()>32||n.matches(".*[/／·\\p{Cntrl}].*")||(book.totals.containsKey(n)&&(!event[0]||!n.equals(defaultDateCode))))){
     name.setError("请填写不重复的名称，最多 32 个字");return;
    }
-   try{put(u.db,n,event[0],roles,book.archived(n));p.dialog.dismiss();done.accept(n);}catch(JSONException e){u.say("未能保存专题");}
+   try{put(u.db,n,event[0],roles,!fresh&&book.archived(n));p.dialog.dismiss();done.accept(n);}catch(JSONException e){u.say("未能保存专题");}
   });p.dialog.show();
  }
  void breakdown(LinearLayout b,Map<String,Long> groups,Consumer<String> select){breakdown(b,groups,u.subFilter,select);}
@@ -590,9 +699,10 @@ final class Topics {
    long cents=groups.get(k);int color=PALETTE[i++%PALETTE.length];
    View part=new View(u);part.setBackground(u.box(color,4));bar.addView(part,new LinearLayout.LayoutParams(0,-1,cents));
    boolean on=select!=null&&k.equals(selected);
-   TextView t=pill(k+" "+u.money(cents),on,v->{if(select!=null)select.accept(k);});
+   TextView t=pill((select==null?k:groupLabel(k))+" "+u.money(cents),on,v->{if(select!=null)select.accept(k);});
    if(!on){t.setTextColor(INK);t.setBackground(u.box(Icons.blend(color,WHITE,.85f),15));}
    row.addView(t);u.space(row,5);
+   if(on)row.post(()->((HorizontalScrollView)row.getParent()).scrollTo(Math.max(0,t.getLeft()-u.dp(12)),0));
   }
  }
  void detail(String n){

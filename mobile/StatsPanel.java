@@ -101,15 +101,15 @@ final class StatsPanel {
    long selected=ui.thirdFilter.isEmpty()?(ui.subFilter.isEmpty()?a.groups.getOrDefault(ui.filter,0L):a.parts.getOrDefault(ui.subFilter,0L)):a.thirds.getOrDefault(ui.thirdFilter,0L);
    ui.col.addView(ui.num(ui.label(ui.money(selected),23,ui.statsIncome?GREEN:SPENT_TEXT,true)));
    if(!ui.subFilter.isEmpty()){
-    String crumb=ui.filter+" › "+ui.subFilter+(ui.thirdFilter.isEmpty()?"":" › "+ui.thirdFilter);
+    String crumb=ui.filter+" › "+Topics.groupLabel(ui.subFilter)+(ui.thirdFilter.isEmpty()?"":" › "+Topics.groupLabel(ui.thirdFilter));
     ui.col.addView(ui.chip(crumb+" ×",v->{if(ui.thirdFilter.isEmpty())ui.subFilter="";else ui.thirdFilter="";ui.limit=40;ui.draw();}));
    }
-   if(a.parts.size()>1||!a.parts.containsKey("未细分")&&!a.parts.isEmpty()){
+   if(a.parts.size()>1||!a.parts.containsKey(Topics.NONE)&&!a.parts.isEmpty()){
     ui.space(ui.col,10);ui.col.addView(ui.label("细分构成",14,SUB,true));
     ui.topics.breakdown(ui.col,a.parts,ui.subFilter,k->{ui.subFilter=k.equals(ui.subFilter)?"":k;ui.thirdFilter="";ui.limit=40;ui.draw();});
    }
-   if(!a.thirds.isEmpty()&&(a.thirds.size()>1||!a.thirds.containsKey("未细分"))){
-    ui.space(ui.col,8);ui.col.addView(ui.label(ui.subFilter+" · 细分构成",14,SUB,true));
+   if(!a.thirds.isEmpty()&&(a.thirds.size()>1||!a.thirds.containsKey(Topics.NONE))){
+    ui.space(ui.col,8);ui.col.addView(ui.label(Topics.groupLabel(ui.subFilter)+" · 细分构成",14,SUB,true));
     ui.topics.breakdown(ui.col,a.thirds,ui.thirdFilter,k->{ui.thirdFilter=k.equals(ui.thirdFilter)?"":k;ui.limit=40;ui.draw();});
    }
    ui.space(ui.col,10);return;

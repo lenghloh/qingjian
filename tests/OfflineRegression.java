@@ -78,6 +78,18 @@ public class OfflineRegression {
   assertEquals(3300,s.topics.load("外拍").totals.get("外拍").cost);
   s.home(3);assertNull(text(root(),"包含个人转账（进待确认）"));
  }
+ @Test public void offlineSplit()throws Exception{
+  Topics.put(s.db,"甲",false,Collections.emptyList(),false);
+  Calendar day=s.calendarFor("2024-02-29");s.addRole="甲";s.addProject="活动";
+  s.saveQuick("支出","cos/服饰/外套","33","",day);
+  String key=s.load().list.get(0).key();s.selected.add(key);
+  s.applyBatchEdit("",null,null,false,Topics.EACH_DAY,null);
+  assertEquals("20240229 · 甲",s.load().list.get(0).project);
+  s.selected.add(key);s.applyBatchEdit("",null,null,false,"",null);
+  assertEquals("甲",s.load().list.get(0).project);
+  assertEquals("cos/服饰/外套",s.load().list.get(0).category);
+  assertTrue(s.topics.load("甲").events("甲").isEmpty());
+ }
  @Test public void localLedger()throws Exception{
   s.saveQuick("支出","餐饮","23.55","午饭",Calendar.getInstance());
   s.saveQuick("收入","生活费","500","本月",Calendar.getInstance());

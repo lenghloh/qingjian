@@ -831,7 +831,8 @@ abstract class BookActivity extends Screen{
  void editDraft(final Journal.Item it,final Done done){editDraft(it,done,"保存修改");}
  void editDraft(final Journal.Item it,final Done done,String buttonText){
   final Dialog[] dlg=new Dialog[1];
-  final String[] selCat={it.cat},event={Topics.decodeEvent(db,it.project)},role={Topics.decodeRole(db,it.project)};
+  JSONObject types=Topics.typesFor(db,it.project);
+  final String[] selCat={it.cat},event={Topics.decodeEvent(types,it.project)},role={Topics.decodeRole(types,it.project)};
   final String[] selKind={it.kind};
   final Calendar date=calendarFor(it.date);
   LinearLayout root=layout(false);
@@ -1103,7 +1104,7 @@ abstract class BookActivity extends Screen{
    String amt=String.format(Locale.US,"%.2f",Double.parseDouble(raw));long cents=Store.cents(amt);
    if(cents<=0)throw new Exception();
    String id=UUID.randomUUID().toString();
-   JSONObject o=new JSONObject().put("date",fmt("yyyy-MM-dd",day.getTime())).put("time",fmt("HH:mm:ss",day.getTime())).put("merchant",note.isEmpty()?cat:note).put("category",cat).put("type",type).put("amount",amt).put("cents",cents).put("channel","手动记账").put("reimbursable","支出".equals(type)&&addReimbursable).put("project",chosenProject()).put("note",note).put("ref",id);
+   JSONObject o=new JSONObject().put("date",fmt("yyyy-MM-dd",day.getTime())).put("time",fmt("HH:mm:ss",day.getTime())).put("merchant",note.isEmpty()?cat:note).put("category",cat).put("type",type).put("amount",amt).put("cents",cents).put("channel","手动记账").put("reimbursable","支出".equals(type)&&addReimbursable).put("project",chosenProject(day)).put("note",note).put("ref",id);
    db.insertLocal(id,o);
    addProject=null;addRole="";clearSubpages();clearSelection();addStep=0;addReimbursable=false;addNoteText="";addAmount="0";if(tab!=CALENDAR)tab=0;filter="";query="";flow=tab==CALENDAR?"all":"out";limit=40;month=(Calendar)day.clone();
    draw();say("已记下 "+cat+" "+money(cents));

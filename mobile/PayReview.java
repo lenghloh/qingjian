@@ -80,7 +80,11 @@ public final class PayReview extends BroadcastReceiver {
      if(fillAmount&&c.isNull(3))return;
      boolean fillName=cents>0&&!merchant.equals(ch)&&source.equals(old.optString("merchant"));
      if(!fillName&&!fillAmount)return;
-     if(fillName)old.put("merchant",merchant).put("category",category);
+     if(fillName){
+      old.put("merchant",merchant);
+      String priorCategory=old.optString("category");
+      if(priorCategory.isEmpty()||"待分类".equals(priorCategory)||"其他".equals(priorCategory))old.put("category",category);
+     }
      if(fillAmount)old.put("cents",cents).put("amount",f[0]);
      pending=receipt&&!c.isNull(3);
      if(pending)sql.execSQL("UPDATE pay_review SET data=?,cents=? WHERE id=?",new Object[]{old.toString(),cents,key});
@@ -90,9 +94,10 @@ public final class PayReview extends BroadcastReceiver {
    }
    if(!merged){
     Date when=new Date(time);
-    data=new JSONObject().put("ref",id).put("channel",ch).put("date",new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(when))
+    String day=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(when);
+    data=new JSONObject().put("ref",id).put("channel",ch).put("date",day)
       .put("time",new SimpleDateFormat("HH:mm:ss",Locale.US).format(when)).put("type","支出")
-      .put("merchant",merchant).put("category",category).put("note","").put("project",Topics.active(db)).put("amount",f[0]).put("cents",cents);
+      .put("merchant",merchant).put("category",category).put("note","").put("project",Topics.activeFor(db,day)).put("amount",f[0]).put("cents",cents);
     if(transfer)data.put("personalTransfer",true);
     if(!review)sql.execSQL("INSERT INTO entries(id,stamp,data,state,day) VALUES(?,?,?,?,?)",new Object[]{id,now,data.toString(),"本机",data.optString("date")});
     sql.execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{id,now,ch,cents,review?data.toString():null});

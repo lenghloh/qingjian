@@ -53,8 +53,9 @@ abstract class Screen extends Activity{
  boolean addReimbursable;
  final Topics topics=new Topics(this);
  String addProject=null,addRole="",subFilter="",thirdFilter="";
- String chosenEvent(){return addProject==null?Topics.active(db):addProject;}
- String chosenProject(){return Topics.encode(chosenEvent(),addRole);}
+ String chosenEvent(Calendar day){return addProject==null?Topics.activeFor(db,fmt("yyyy-MM-dd",day.getTime())):addProject;}
+ String chosenProject(){return chosenProject(addDate);}
+ String chosenProject(Calendar day){return Topics.encode(chosenEvent(day),addRole);}
  int addStep=0;String addCat="",addType="支出",addAmount="0",addNoteText="";Calendar addDate=Calendar.getInstance();EditText addNote;TextView addAmountView;
  static int INK=0xff122b27,SUB=0xff4b635e,MUTED=0xff566e69,GREEN=0xff0d6b5d,GREEN_DARK=0xff0a594d,MINT=0xffe4f4ee,MINT_DEEP=0xffd0ebe1,LIME=0xffd4fba8,BG=0xfff4f7f5,SUBTLE=0xffedf3f0,LINE=0xffe1ebe6,SPENT=0xffc85d2c,SPENT_TEXT=0xff9a4018,SPENT_BG=0xfffdf1ea;
  static int HERO_START=0xff0a463e,HERO_MID=0xff0d5b4f,HERO_END=0xff126c5d,HERO_SHADE=0x30012f29,HERO_SUB=0xffe0f3ec;
@@ -668,9 +669,10 @@ abstract class Screen extends Activity{
    return String.format(Locale.US,"%02d:%02d",h,m);
   }catch(Exception e){return "时间待补";}
  }
- TextView dateChip(Calendar day){
+ TextView dateChip(Calendar day){return dateChip(day,()->{});}
+ TextView dateChip(Calendar day,Runnable changed){
   TextView btn=num(chip(fmt("yyyy年M月d日",day.getTime()),null));
-  btn.setOnClickListener(v->chooseDate(day,()->btn.setText(fmt("yyyy年M月d日",day.getTime()))));
+  btn.setOnClickListener(v->chooseDate(day,()->{btn.setText(fmt("yyyy年M月d日",day.getTime()));changed.run();}));
   pressable(btn);
   return btn;
  }
@@ -763,11 +765,13 @@ abstract class Screen extends Activity{
   entryLine(panel);
   LinearLayout meta=layout(true);
   String[] time={fmt("HH:mm:ss",addDate.getTime())};
-  entryMeta(meta,dateChip(addDate),"日历",true);space(meta,6);entryMeta(meta,timeChip(time,addDate),"clock",false);
-  LinearLayout project=layout(true);topics.chip(project,chosenEvent(),addDate,false,n->addProject=n);
-  if(getResources().getConfiguration().screenWidthDp<370&&!chosenEvent().isEmpty()){
-   panel.addView(meta);panel.addView(project);
-  }else{space(meta,5);meta.addView(project);panel.addView(meta);}
+  LinearLayout project=layout(true);
+  Runnable refreshProject=()->topics.chip(project,chosenEvent(addDate),addDate,false,n->addProject=n);
+  entryMeta(meta,dateChip(addDate,refreshProject),"日历",true);space(meta,6);entryMeta(meta,timeChip(time,addDate),"clock",false);
+  refreshProject.run();
+  panel.addView(meta);
+  if(getResources().getConfiguration().screenWidthDp<370)panel.addView(project);
+  else{space(meta,5);meta.addView(project);}
   col.addView(panel);space(col,small?8:20);
   col.addView(new View(this),new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout keys=layout(false);LinearLayout row=null;String[] ks={"1","2","3","4","5","6","7","8","9",".","0","⌫"};
@@ -873,11 +877,11 @@ abstract class Screen extends Activity{
    }else index=Integer.parseInt(period==YEARLY?e.date.substring(5,7):e.date.substring(8))-1;
    if(index>=0&&index<a.days.length)a.days[index]+=e.cents;
    if(filter.isEmpty()||!filter.equals(e.cat()))return;
-   String part=Topics.level(e.category,1);if(part.isEmpty())part="未细分";
+   String part=Topics.group(e.category,1);
    a.parts.put(part,a.parts.getOrDefault(part,0L)+e.cents);
    if(!subFilter.isEmpty()){
     if(!part.equals(subFilter))return;
-    String leaf=Topics.level(e.category,2);if(leaf.isEmpty())leaf="未细分";
+    String leaf=Topics.group(e.category,2);
     a.thirds.put(leaf,a.thirds.getOrDefault(leaf,0L)+e.cents);
     if(!thirdFilter.isEmpty()&&!thirdFilter.equals(leaf))return;
    }
@@ -895,11 +899,21 @@ abstract class Screen extends Activity{
   return unit==YEARLY?new String[]{key+"-01-01",key+"-12-31"}:
     unit==MONTHLY?new String[]{key+"-01",key+"-31"}:new String[]{key,key};
  }
- Report load(){
+ Report load(){return load(true);}
+ private Report load(boolean recover){
   Report a=new Report();a.include=db.includeReimbursable();
   String[] range=globalSearch()?new String[]{"0000-00-00","9999-99-99"}:periodRange(month,tab==1?period:MONTHLY);
   if(tab==CALENDAR)a.calendar=new DayBook(month);
   loadRange(a,range);
+  // Editing the last visible row can remove an entire branch. Reopen its nearest
+  // surviving parent, at most once, without changing the period or income side.
+  if(recover&&tab==1&&!filter.isEmpty()&&a.hits==0){
+   if(!a.groups.containsKey(filter))filter=subFilter=thirdFilter="";
+   else if(!a.parts.containsKey(subFilter))subFilter=thirdFilter="";
+   else thirdFilter="";
+   limit=40;
+   return load(false);
+  }
   a.keys=new ArrayList<>(a.groups.keySet());a.keys.sort((x,y)->Long.compare(a.groups.get(y),a.groups.get(x)));
   return a;
  }
@@ -1290,21 +1304,62 @@ abstract class Screen extends Activity{
   if(selected.isEmpty()){say("先勾选要删除的账单");return;}
   Sheet.confirm(this,"删除选中的 "+selected.size()+" 笔账单？",m().deletionWarning(false),"删除",this::performBatchDelete);
  }
- // Resolve the visible row and write the change in the same transaction as the sync queue.
- JSONObject patchProject(JSONObject fields,String raw,String event,String role)throws JSONException{
-  if(event==null&&role==null)return fields;
-  JSONObject meta=Topics.metadata(db);
-  String next=Topics.encode(event==null?Topics.decodeEvent(meta,raw):event,role==null?Topics.decodeRole(meta,raw):role);
-  return new JSONObject(fields.toString()).put("project",next);
+ // Find a shared date without reading every bill or exceeding SQLite's bind limit.
+ Calendar selectionDate(){
+  String day=null;
+  for(boolean local:new boolean[]{true,false}){
+   List<String> ids=new ArrayList<>();
+   String prefix=local?"L:":"#";
+   for(String key:selected)if(key.startsWith(prefix))ids.add(key.substring(prefix.length()));
+   for(int i=0;i<ids.size();i+=500){
+    List<String> chunk=ids.subList(i,Math.min(i+500,ids.size()));
+    String sql="SELECT DISTINCT day FROM "+(local?"entries WHERE "+Store.LOCAL_ROWS+" AND ":"mirror WHERE ")+
+      "id IN ("+TextUtils.join(",",Collections.nCopies(chunk.size(),"?"))+") LIMIT 2";
+    try(Cursor c=db.getReadableDatabase().rawQuery(sql,chunk.toArray(new String[0]))){
+     while(c.moveToNext()){
+      String next=c.getString(0);
+      if(TextUtils.isEmpty(next)||day!=null&&!day.equals(next))return null;
+      day=next;
+     }
+    }
+   }
+  }
+  return day==null?null:calendarFor(day);
  }
- boolean mutateRow(String key,JSONObject fields,boolean remove,String event,String role)throws JSONException{
+ // Resolve the visible row and write the change in the same transaction as the sync queue.
+ static final class BatchPatch{
+  final JSONObject fields,meta;
+  final String event,role;
+  BatchPatch(Store db,JSONObject fields,String event,String role){
+   this.fields=fields;this.event=event;this.role=role;
+   meta=event==null&&role==null?null:Topics.projectTypes(db);
+  }
+  JSONObject forRow(String raw,String kind,String day)throws JSONException{
+   String event=this.event;
+   // Reclassifying a transfer, repayment or refund must not turn it into ordinary spending.
+   boolean keepKind=fields.has("category")&&fields.has("type")&&!"支出".equals(kind)&&!"收入".equals(kind);
+   if(!keepKind&&event==null&&role==null)return fields;
+   JSONObject patch=new JSONObject(fields.toString());
+   if(keepKind)patch.remove("type");
+   if(event!=null||role!=null){
+    if(Topics.EACH_DAY.equals(event)){
+     event=java.time.LocalDate.parse(fields.optString("date",day)).format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
+     if(!Topics.decodeRole(meta,event).isEmpty())throw new JSONException("日期已用作角色名");
+    }
+    String next=Topics.encode(event==null?Topics.decodeEvent(meta,raw):event,role==null?Topics.decodeRole(meta,raw):role);
+    patch.put("project",next);
+   }
+   return patch;
+  }
+ }
+ boolean mutateRow(String key,JSONObject fields,boolean remove,BatchPatch batch)throws JSONException{
   if(key==null||key.length()<2)return false;
   if(key.startsWith("L:")){
    String id=key.substring(2);
    JSONObject data=db.local(id);if(data==null)return false;
    if(remove)db.deleteLocal(id);
    else{
-    fields=patchProject(fields,data.optString("project"),event,role);
+    if(batch!=null)fields=batch.forRow(data.optString("project"),data.optString("type","支出"),data.optString("date"));
     for(Iterator<String> it=fields.keys();it.hasNext();){
      String k=it.next();data.put(k,fields.get(k));
     }
@@ -1313,24 +1368,24 @@ abstract class Screen extends Activity{
    }
   }else{
    long pc=Long.parseLong(key.substring(1));
-   if(!db.hasMirrorRow(pc))return false;
-   if(!remove&&(event!=null||role!=null)){
-    try(Cursor c=db.getReadableDatabase().rawQuery("SELECT project FROM mirror WHERE id=?",new String[]{""+pc})){
+   if(batch!=null){
+    try(Cursor c=db.getReadableDatabase().rawQuery("SELECT project,kind,day FROM mirror WHERE id=?",new String[]{""+pc})){
      if(!c.moveToFirst())return false;
-     fields=patchProject(fields,c.getString(0),event,role);
+     fields=batch.forRow(c.getString(0),c.getString(1),c.getString(2));
     }
-   }
+   }else if(!db.hasMirrorRow(pc))return false;
    db.editMirror(pc,fields,remove);
   }
   return true;
  }
- int mutateRows(Collection<String> keys,JSONObject fields,boolean remove){return mutateRows(keys,fields,remove,null,null);}
- int mutateRows(Collection<String> keys,JSONObject fields,boolean remove,String event,String role){
+ int mutateRows(Collection<String> keys,JSONObject fields,boolean remove){return mutateRows(keys,fields,remove,null,null,false);}
+ int mutateRows(Collection<String> keys,JSONObject fields,boolean remove,String event,String role,boolean batch){
   android.database.sqlite.SQLiteDatabase sql=db.getWritableDatabase();
   int count=0;
   sql.beginTransactionNonExclusive();
   try{
-   for(String key:keys)if(mutateRow(key,fields,remove,event,role))count++;
+   BatchPatch patch=batch&&!remove&&(event!=null||role!=null||fields.has("category"))?new BatchPatch(db,fields,event,role):null;
+   for(String key:keys)if(mutateRow(key,fields,remove,patch))count++;
    sql.setTransactionSuccessful();
   }catch(Exception ex){return -1;}
   finally{sql.endTransaction();}
@@ -1340,7 +1395,7 @@ abstract class Screen extends Activity{
   applySelection(ids,fields,remove,date,null,null);
  }
  void applySelection(Collection<String> ids,JSONObject fields,boolean remove,String date,String event,String role){
-  int expected=ids.size(),n=mutateRows(ids,fields,remove,event,role);
+  int expected=ids.size(),n=mutateRows(ids,fields,remove,event,role,true);
   if(n<0){say("未能保存，本次操作已撤销");return;}
   clearSelection();
   if(date!=null&&n>0&&!globalSearch())month=calendarFor(date);
@@ -1397,7 +1452,7 @@ abstract class Screen extends Activity{
   panel.dialog.show();
  }
  void doDeleteCategory(String cat,List<String> ids){
-  if(filter.equals(cat))filter="";
+  if(filter.equals(cat))filter=subFilter=thirdFilter="";
   applySelection(ids,null,true,null);
  }
  TextView amountLabel(String text,int max,int color){
