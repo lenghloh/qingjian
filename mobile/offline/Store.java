@@ -6,5 +6,6 @@ import org.json.JSONObject;
 final class Store extends LocalStore{
  Store(Context context){super(context);}
  @Override void schedule(){}
+ JSONObject mirrorRow(long id){return null;}
  void editMirror(long id,JSONObject fields,boolean remove){throw new IllegalStateException("本机账本没有远程记录");}
 }

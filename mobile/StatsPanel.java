@@ -16,7 +16,7 @@ final class StatsPanel {
  void switchPeriod(int value){
   if(value<DAILY||value>YEARLY)return;
   if(value==DAILY&&ui.period!=DAILY&&ui.ym().equals(ui.fmt("yyyy-MM",new Date())))ui.month=Calendar.getInstance();
-  ui.period=value;ui.home(1);
+  ui.period=value;ui.changeDateOnTab();
  }
  // Observe the whole list, including clickable charts and the ui.period tabs.
  class StatsList extends ListView{
@@ -63,6 +63,7 @@ final class StatsPanel {
   }
  }
  long previousTotal(Report current){
+  if(current.previous!=null)return current.previous;
   Calendar previous=(Calendar)ui.month.clone();
   previous.add(ui.period==DAILY?Calendar.DATE:ui.period==MONTHLY?Calendar.MONTH:Calendar.YEAR,-1);
   Report report=new Report();report.include=current.include;report.totalsOnly=true;
@@ -180,19 +181,145 @@ final class StatsPanel {
   Report a;boolean circle;Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float progress=1f;ValueAnimator anim;
   int selectedBar=-1;
   TextView info;
+  android.view.accessibility.AccessibilityNodeProvider a11yProvider;
   int barCount(){return ui.period==DAILY?24:ui.period==YEARLY?12:ui.month.getActualMaximum(Calendar.DATE);}
-  void selectBar(int index){
-   selectedBar=index;
+  Calendar targetFor(int index){
    Calendar target=(Calendar)ui.month.clone();
    if(ui.period==YEARLY)target.set(ui.month.get(Calendar.YEAR),index,1);
    if(ui.period==MONTHLY)target.set(Calendar.DATE,index+1);
-   String name=ui.period==YEARLY?ui.fmt("yyyy年M月",target.getTime()):ui.period==MONTHLY?ui.fmt("M月d日",target.getTime()):index+" 时";
-   info.setText(name+" · "+ui.money(a.days[index])+(ui.period==DAILY?"":"      查看明细 ›"));
+   return target;
+  }
+  String barDateLabel(int index){
+   Calendar target=targetFor(index);
+   return ui.period==YEARLY?ui.fmt("yyyy年M月",target.getTime()):ui.period==MONTHLY?ui.fmt("M月d日",target.getTime()):index+" 时";
+  }
+  String barAmountLabel(int index){
+   long val=a.days[index];
+   String kind=ui.statsIncome?"收入":"支出";
+   if(val==0)return "无"+kind;
+   if(val<0)return "退款 "+ui.money(-val);
+   return kind+" "+ui.money(val);
+  }
+  String barDescription(int index){
+   String base=barDateLabel(index)+"，"+barAmountLabel(index)+(index==selectedBar?"，已选中":"");
+   if(index==selectedBar&&ui.period!=DAILY)base+="，可查看明细";
+   return base;
+  }
+  int defaultBar(){
+   int n=barCount(),peak=0;long hi=Long.MIN_VALUE;
+   for(int i=0;i<n;i++)if(a.days[i]>hi){hi=a.days[i];peak=i;}
+   return hi>0?peak:0;
+  }
+  void drillTo(int index){
+   if(ui.period==DAILY||index<0||index>=barCount())return;
+   ui.month=targetFor(index);ui.period=ui.period==YEARLY?MONTHLY:DAILY;ui.home(1);
+  }
+  void selectBar(int index){
+   int n=barCount();
+   if(n<=0)return;
+   selectedBar=Math.max(0,Math.min(n-1,index));
+   String name=barDateLabel(selectedBar);
+   long val=a.days[selectedBar];
+   String moneyText=val<0?"退款 "+ui.money(-val):ui.money(val);
+   info.setText(name+" · "+moneyText+(ui.period==DAILY?"":"      查看明细 ›"));
    info.setVisibility(VISIBLE);
-   if(ui.period!=DAILY)info.setOnClickListener(v->{ui.month=target;ui.period=ui.period==YEARLY?MONTHLY:DAILY;ui.home(1);});
+   if(ui.period!=DAILY){
+    info.setFocusable(true);info.setClickable(true);
+    info.setContentDescription("查看"+name+"明细，"+barAmountLabel(selectedBar));
+    info.setOnClickListener(v->drillTo(selectedBar));
+   }else{
+    info.setOnClickListener(null);
+    info.setFocusable(false);info.setClickable(false);
+    info.setContentDescription(name+"，"+barAmountLabel(selectedBar));
+   }
+   String desc=barDescription(selectedBar);
+   setContentDescription(desc);
+   announceForAccessibility(desc);
    invalidate();
   }
+  @Override protected void onFocusChanged(boolean gainFocus,int direction,Rect previouslyFocusedRect){
+   super.onFocusChanged(gainFocus,direction,previouslyFocusedRect);
+   if(gainFocus&&!circle&&selectedBar<0)selectBar(defaultBar());
+   invalidate();
+  }
+  @Override public boolean onKeyDown(int keyCode,KeyEvent event){
+   if(circle)return super.onKeyDown(keyCode,event);
+   int n=barCount();if(n<=0)return super.onKeyDown(keyCode,event);
+   if(keyCode==KeyEvent.KEYCODE_DPAD_LEFT){
+    selectBar(selectedBar<0?n-1:Math.max(0,selectedBar-1));return true;
+   }
+   if(keyCode==KeyEvent.KEYCODE_DPAD_RIGHT){
+    selectBar(selectedBar<0?0:Math.min(n-1,selectedBar+1));return true;
+   }
+   if(keyCode==KeyEvent.KEYCODE_MOVE_HOME){selectBar(0);return true;}
+   if(keyCode==KeyEvent.KEYCODE_MOVE_END){selectBar(n-1);return true;}
+   if(keyCode==KeyEvent.KEYCODE_ENTER||keyCode==KeyEvent.KEYCODE_DPAD_CENTER||keyCode==KeyEvent.KEYCODE_SPACE){
+    if(selectedBar<0)selectBar(defaultBar());
+    else if(ui.period!=DAILY)drillTo(selectedBar);
+    return true;
+   }
+   return super.onKeyDown(keyCode,event);
+  }
+  @Override public android.view.accessibility.AccessibilityNodeProvider getAccessibilityNodeProvider(){
+   if(circle)return super.getAccessibilityNodeProvider();
+   if(a11yProvider==null)a11yProvider=new android.view.accessibility.AccessibilityNodeProvider(){
+    @Override public android.view.accessibility.AccessibilityNodeInfo createAccessibilityNodeInfo(int virtualViewId){
+     int n=barCount();
+     if(virtualViewId==HOST_VIEW_ID){
+      android.view.accessibility.AccessibilityNodeInfo host=android.view.accessibility.AccessibilityNodeInfo.obtain(Plot.this);
+      onInitializeAccessibilityNodeInfo(host);
+      host.setClassName(Plot.class.getName());
+      host.setFocusable(true);host.setClickable(true);
+      host.setContentDescription(selectedBar>=0?barDescription(selectedBar):(ui.tab==1&&ui.statsIncome?"收入":"支出")+"趋势柱状图");
+      host.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+      host.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+      for(int i=0;i<n;i++)host.addChild(Plot.this,i);
+      return host;
+     }
+     if(virtualViewId<0||virtualViewId>=n)return null;
+     android.view.accessibility.AccessibilityNodeInfo node=android.view.accessibility.AccessibilityNodeInfo.obtain(Plot.this,virtualViewId);
+     node.setPackageName(ui.getPackageName());
+     node.setParent(Plot.this);
+     node.setClassName(Button.class.getName());
+     node.setFocusable(true);node.setClickable(true);node.setEnabled(true);node.setVisibleToUser(true);
+     node.setSelected(virtualViewId==selectedBar);
+     node.setContentDescription(barDescription(virtualViewId));
+     node.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+     node.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS);
+     int w=Math.max(n,getWidth()),h=Math.max(1,getHeight());
+     float step=(float)w/n;
+     int left=Math.round(virtualViewId*step),right=Math.max(left+1,Math.round((virtualViewId+1)*step));
+     Rect bounds=new Rect(left,0,right,h);
+     node.setBoundsInParent(bounds);
+     int[] loc=new int[2];getLocationOnScreen(loc);
+     bounds.offset(loc[0],loc[1]);
+     node.setBoundsInScreen(bounds);
+     return node;
+    }
+    @Override public boolean performAction(int virtualViewId,int action,android.os.Bundle arguments){
+     int n=barCount();if(n<=0)return false;
+     if(virtualViewId==HOST_VIEW_ID){
+      if(action==android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD){
+       selectBar(selectedBar<0?0:Math.min(n-1,selectedBar+1));return true;
+      }
+      if(action==android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD){
+       selectBar(selectedBar<0?n-1:Math.max(0,selectedBar-1));return true;
+      }
+      return performAccessibilityAction(action,arguments);
+     }
+     if(virtualViewId<0||virtualViewId>=n)return false;
+     if(action==android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
+       ||action==android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS){
+      selectBar(virtualViewId);
+      return true;
+     }
+     return false;
+    }
+   };
+   return a11yProvider;
+  }
   void enableSelection(){
+   setFocusable(true);setClickable(true);
    info=ui.amountLabel("",14,GREEN);info.setVisibility(GONE);info.setGravity(Gravity.CENTER);
    info.setBackground(ui.pressFillBg(MINT,0x180d6b5d,12));
    GestureDetector taps=new GestureDetector(ui,new GestureDetector.SimpleOnGestureListener(){

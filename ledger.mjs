@@ -26,12 +26,20 @@ function clean(obj){
  return {date,time,reimbursable:type==='支出'&&obj.reimbursable===true,merchant:merchant.trim(),category:category.trim(),cents:Math.round(Number(amount)*100),type,project,channel,note,ref:ref?createHash('sha256').update(ref.trim()).digest('hex'):''}
 }
 const results=[]
+const allowPartial=cmd==='add'&&process.argv.includes('--sync-partial')
 db.exec('BEGIN IMMEDIATE')
 try{
  if(cmd!=='list'){
  const input=JSON.parse(readFileSync(0,'utf8').replace(/^\uFEFF/,''))
+ // Build the transaction's lookup state once. Keep it current even when the
+ // same ID/reference occurs several times before COMMIT.
+ const rows=new Map(all().map(row=>[row.id,row]))
+ const refs=new Map(),deleted=new Map()
+ for(const row of rows.values())if(row.ref&&!refs.has(row.ref))refs.set(row.ref,row.id)
+ if(cmd==='add')for(const {id,ref} of db.prepare("SELECT id,json_extract(data,'$.ref') ref FROM items WHERE removed=1 ORDER BY id DESC").iterate())
+  if(ref&&!deleted.has(ref))deleted.set(ref,id)
  for(const obj of Array.isArray(input)?input:[input]){
-  const rows=all(), old=cmd!=="add"&&rows.find(x=>x.id===obj.id)
+  const old=cmd!=="add"&&rows.get(obj.id)
   check(['add','edit','remove'].includes(cmd),'未知操作')
   // A retry after a lost acknowledgement must not create a second history entry.
   if(cmd==='remove'&&!old&&Number.isSafeInteger(obj.id)&&db.prepare('SELECT 1 FROM items WHERE id=? AND removed=1').get(obj.id)){
@@ -39,18 +47,37 @@ try{
   }
   if(cmd!=='add') check(old,'未找到记录')
   let id=obj.id
-  if(cmd==='remove') db.prepare('UPDATE items SET removed=1 WHERE id=?').run(id)
+  if(cmd==='remove'){
+   db.prepare('UPDATE items SET removed=1 WHERE id=?').run(id)
+   rows.delete(id)
+   if(old.ref)refs.delete(old.ref)
+  }
   else{
-   const x=clean(old?{...old,amount:old.cents/100,ref:'',...obj}:obj)
+   let x
+   try{x=clean(old?{...old,amount:old.cents/100,ref:'',...obj}:obj)}
+   catch(error){
+    if(!allowPartial)throw error
+    results.push({status:'字段无效'});continue
+   }
    if(old&&obj.ref===undefined)x.ref=old.ref
-   // 已有记录通过 id 定位。相似金额、商户和时间只用于检查新增，编辑仍校验唯一来源。
-   const dup=(x.ref&&rows.find(y=>y.id!==old?.id&&x.ref===y.ref))||rows.find(y=>y.id!==old?.id&&x.type===y.type&&((x.ref&&x.ref===y.ref)||(!old&&!obj.confirmDistinct&&x.date===y.date&&x.cents===y.cents&&(!x.time||!y.time||Math.abs(Number(x.time.slice(0,2))*60+Number(x.time.slice(3,5))-Number(y.time.slice(0,2))*60-Number(y.time.slice(3,5)))<=3||x.merchant===y.merchant))))
-   if(dup&&x.ref&&dup.ref===x.ref){results.push({status:"已接收",id:dup.id});continue}
+   if(x.ref&&refs.has(x.ref)&&refs.get(x.ref)!==old?.id){results.push({status:'已接收',id:refs.get(x.ref)});continue}
+   if(!old&&x.ref&&deleted.has(x.ref)){results.push({status:'已删除',id:deleted.get(x.ref)});continue}
+   let dup
+   if(!old&&!obj.confirmDistinct){
+    const minutes=time=>Number(time.slice(0,2))*60+Number(time.slice(3,5))
+    for(const y of rows.values())if(x.type===y.type&&x.date===y.date&&x.cents===y.cents&&
+      (!x.time||!y.time||Math.abs(minutes(x.time)-minutes(y.time))<=3||x.merchant===y.merchant)){
+     if(!dup||dup.id<y.id)dup=y
+    }
+   }
    if(dup){results.push({status:'疑似重复，未写入',existing:dup.id,merchant:x.merchant});continue}
    // 网络中断后同一修改可能重发，避免重复追加历史。
    if(old&&Object.keys(x).every(k=>x[k]===old[k])){results.push({status:cmd,id});continue}
    if(old)db.prepare('UPDATE items SET data=? WHERE id=?').run(JSON.stringify(x),id)
    else id=db.prepare('INSERT INTO items(data) VALUES(?)').run(JSON.stringify(x)).lastInsertRowid
+   if(old?.ref&&old.ref!==x.ref)refs.delete(old.ref)
+   rows.set(id,{id,...x})
+   if(x.ref)refs.set(x.ref,id)
   }
   db.prepare('INSERT INTO history(action,id,previous) VALUES(?,?,?)').run(cmd,id,old?JSON.stringify(old):null)
   results.push({status:cmd,id})

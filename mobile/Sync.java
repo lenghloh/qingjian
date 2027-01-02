@@ -74,25 +74,79 @@ public class Sync extends JobService{
  // database transaction across a network request.
  static JSONArray prepare(Store db,java.util.List<String> ids,java.util.List<String> sent)throws Exception{
   android.database.sqlite.SQLiteDatabase sql=db.getWritableDatabase();
-  JSONArray batch=new JSONArray();sql.beginTransactionNonExclusive();
-  try{
-   try(Cursor c=sql.rawQuery("SELECT id,data FROM entries WHERE "+Store.LOCAL_ROWS+" ORDER BY stamp LIMIT 30",null)){
-    while(c.moveToNext()){ids.add(c.getString(0));batch.put(new JSONObject(c.getString(1)));}
-   }
-   for(int i=0;i<batch.length();i++){
-    JSONObject o=batch.getJSONObject(i);
-    if(!o.has(Store.UPLOAD)){
-     o.put(Store.UPLOAD,new JSONObject());
-     sql.execSQL("UPDATE entries SET data=? WHERE id=?",new Object[]{o.toString(),ids.get(i)});
+  JSONArray batch=new JSONArray();
+  while(batch.length()==0){
+   int bytes=2;boolean found=false;
+   sql.beginTransactionNonExclusive();
+   try{
+    try(Cursor c=sql.rawQuery("SELECT id,data FROM entries WHERE "+Store.LOCAL_ROWS+" AND NOT EXISTS(SELECT 1 FROM sync_issues WHERE key='L:'||entries.id) ORDER BY stamp,id LIMIT 30",null)){
+     while(c.moveToNext()){
+      found=true;
+      String id=c.getString(0);
+      JSONObject o;
+      try{o=new JSONObject(c.isNull(1)?"":c.getString(1));}
+      catch(JSONException bad){Store.invalid(sql,"L:"+id,"账单数据格式异常");continue;}
+      boolean normalize=o.has("amount")&&o.optString("amount").isEmpty()&&o.optLong("cents")>0;
+      if(normalize)o.remove("amount");
+      String error=SyncFields.error(o);
+      if(!error.isEmpty()){Store.invalid(sql,"L:"+id,error);continue;}
+      // A legacy local entry may predate UUID refs. Persist one before
+      // attempting a request; never change the identity of a retry.
+      if(!o.optString("ref").matches("[a-f0-9-]{36}")){
+       if(o.has(Store.UPLOAD)){Store.invalid(sql,"L:"+id,"请核对旧账单来源");continue;}
+       o.put("ref",java.util.UUID.randomUUID().toString());
+      }
+      JSONObject wire=new JSONObject();
+      for(String field:new String[]{"ref","date","time","merchant","category","type","channel","note","project","amount","reimbursable"})
+       if(o.has(field))wire.put(field,o.get(field));
+      if(!wire.has("amount"))wire.put("amount",java.math.BigDecimal.valueOf(o.getLong("cents"),2).toPlainString());
+      wire.put("confirmDistinct",true);
+      int size=wire.toString().getBytes(StandardCharsets.UTF_8).length+(batch.length()==0?0:1);
+      if(size>65534){Store.invalid(sql,"L:"+id,"账单内容过长");continue;}
+      if(bytes+size>65536)break;
+      bytes+=size;
+      if(!o.has(Store.UPLOAD)||normalize){
+       if(!o.has(Store.UPLOAD))o.put(Store.UPLOAD,new JSONObject());
+       sql.execSQL("UPDATE entries SET data=? WHERE id=?",new Object[]{o.toString(),id});
+      }
+      o.remove(Store.UPLOAD);sent.add(o.toString());
+      ids.add(id);batch.put(wire);
+     }
     }
-    o.remove(Store.UPLOAD);sent.add(o.toString());
-    if(o.optString("amount").isEmpty()&&o.optLong("cents")>0)
-     o.put("amount",String.format(java.util.Locale.US,"%.2f",o.getLong("cents")/100.0));
-    o.put("confirmDistinct",true);
-   }
-   sql.setTransactionSuccessful();
-  }finally{sql.endTransaction();}
+    sql.setTransactionSuccessful();
+   }finally{sql.endTransaction();}
+   if(!found)break;
+  }
   return batch;
+ }
+ static final String REFUSED="电脑未接受，请核对后重试";
+ // Earlier desktops reject a whole request for a single bad row. Split only
+ // on HTTP 400, at most five levels for 30 rows. Never split a timeout or 403.
+ static void append(Store db,Link link,JSONArray batch,java.util.List<String> ids,java.util.List<String> sent,int start,int end)throws Exception{
+  JSONArray part=new JSONArray();
+  for(int i=start;i<end;i++)part.put(batch.getJSONObject(i));
+  JSONArray ack;
+  try{ack=new JSONArray(link.post("/append",part.toString()));}
+  catch(Rejected err){
+   if(err.status!=400)throw err;
+   if(!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
+   if(end-start==1)db.rejectLocal(ids.get(start),sent.get(start),REFUSED);
+   else{
+    int mid=(start+end)/2;
+    append(db,link,batch,ids,sent,start,mid);
+    append(db,link,batch,ids,sent,mid,end);
+   }
+   return;
+  }
+  if(ack.length()!=part.length()||!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
+  for(int i=start;i<end;i++){
+   JSONObject r=ack.getJSONObject(i-start);String id=ids.get(i);
+   long pc=r.optLong("id");String result=r.optString("r");
+   if("ok".equals(result)&&pc>0)db.confirmLocal(id,pc,batch.getJSONObject(i),sent.get(i));
+   else if("removed".equals(result)&&pc>0)db.removedAck(id,pc);
+   else if("check".equals(result)||"invalid".equals(result))db.rejectLocal(id,sent.get(i),REFUSED);
+   else throw new IOException();
+  }
  }
  static void withdraw(Store db,Link link)throws Exception{
   while(true){
@@ -126,22 +180,13 @@ public class Sync extends JobService{
   java.util.ArrayList<String> ids=new java.util.ArrayList<>(),sent=new java.util.ArrayList<>();
   JSONArray batch=prepare(db,ids,sent);
   if(batch.length()==0)break;
-  JSONArray ack=new JSONArray(link.post("/append",batch.toString()));
-  if(ack.length()!=batch.length())throw new IOException();
-  if(!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
-  for(int i=0;i<ack.length();i++){
-   JSONObject r=ack.getJSONObject(i);String id=ids.get(i);JSONObject data=batch.getJSONObject(i);
-   if("ok".equals(r.optString("r"))&&r.optLong("id")>0)db.confirmLocal(id,r.getLong("id"),data,sent.get(i));
-   else if("check".equals(r.optString("r")))throw new EditRejected();
-   else throw new IOException();
-  }
-  if(batch.length()<30)break;
+  append(db,link,batch,ids,sent,0,batch.length());
   }
   withdraw(db,link);
   // Freeze IDs only. Fetch current payloads in queue order; a rejected or
   // concurrently edited item cannot starve the next page or loop indefinitely.
   java.util.ArrayList<Long> queue=new java.util.ArrayList<>();
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT pc FROM edits ORDER BY stamp,pc",null)){
+  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT pc FROM edits WHERE NOT EXISTS(SELECT 1 FROM sync_issues WHERE key='#'||edits.pc) ORDER BY stamp,pc",null)){
    while(c.moveToNext())queue.add(c.getLong(0));
   }
   boolean rejected=false;
@@ -152,11 +197,25 @@ public class Sync extends JobService{
     row=new Object[]{pc,c.getString(0),c.getString(1),c.getLong(2)};
    }
    if(!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
-   JSONObject body=new JSONObject((String)row[2]).put("id",row[0]).put("op",row[1]);
+   JSONObject body;
+   try{body=new JSONObject((String)row[2]).put("id",row[0]).put("op",row[1]);}
+   catch(JSONException bad){db.rejectEdit(row,"修改内容格式异常");continue;}
+   String error=SyncFields.error(body,true);
+   if(!error.isEmpty()){db.rejectEdit(row,error);continue;}
+   if(body.toString().getBytes(StandardCharsets.UTF_8).length>65536){db.rejectEdit(row,"修改内容过长");continue;}
    JSONObject r;
    try{r=new JSONObject(link.post("/edit",body.toString()));}
-   catch(Rejected e){if(e.status!=400)throw e;deferEdit(db,row);rejected=true;continue;}
-   if(!r.optBoolean("ok")){deferEdit(db,row);rejected=true;continue;}
+   catch(Rejected e){
+    if(e.status!=400)throw e;
+    if("edit".equals(row[1])&&db.hasMirrorRow(pc))db.rejectEdit(row,REFUSED);
+    else{deferEdit(db,row);rejected=true;}
+    continue;
+   }
+   if(!r.optBoolean("ok")){
+    if("edit".equals(row[1])&&db.hasMirrorRow(pc))db.rejectEdit(row,REFUSED);
+    else{deferEdit(db,row);rejected=true;}
+    continue;
+   }
    if(!link.pair.toString().equals(db.prefs.getString("pair","")))throw new IOException();
    db.getWritableDatabase().execSQL("DELETE FROM edits WHERE pc=? AND op=? AND fields=? AND stamp=?",row);
   }
@@ -191,7 +250,7 @@ public class Sync extends JobService{
      }
     }else ok=push(db,link);
     if(ok&&pair.toString().equals(db.prefs.getString("pair",""))){
-     db.prefs.edit().remove("syncFailed").putString("msg",db.pending()?"部分修改等待下次同步":(remote?"Tailscale 私网":"局域网")+" · 已同步").apply();
+     db.prefs.edit().remove("syncFailed").putString("msg",db.issueCount()>0?"部分账单需要核对":db.pending()?"部分修改等待下次同步":(remote?"Tailscale 私网":"局域网")+" · 已同步").apply();
      if(remote)db.prefs.edit().putBoolean("tailscaleReady",true).apply();
      return db.pending();
     }

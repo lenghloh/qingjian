@@ -20,7 +20,7 @@ import org.json.*;
 
 // Independent of the desktop pairing, database and APK cache.
 public final class ReleaseUpdates extends JobService {
- static final int JOB=78,PERMISSION=79,NOTICE=78;
+ static final int JOB=78,RETRY_JOB=80,PERMISSION=79,NOTICE=78;
  static final String REPO="https://api.github.com/repos/lenghloh/qingjian";
  static final String API=REPO+"/releases/";
  static final java.util.concurrent.atomic.AtomicReference<UpdateProgress> active=new java.util.concurrent.atomic.AtomicReference<>();
@@ -56,16 +56,20 @@ public final class ReleaseUpdates extends JobService {
  static final String WEB="https://github.com/lenghloh/qingjian/releases/";
  static final String VERSION="\\d{1,6}(\\.\\d{1,6}){1,3}";
  static final long RETRY=3600000L;
+ static final class Stale extends Problem{
+  Stale(){super("备用站暂未查到新版，正式发布页暂不可达，请稍后重试");}
+ }
  static final class Status extends IOException{
   final int code;
   Status(int code){this.code=code;}
  }
- static String failure(String stage,Exception e){
+ static String failure(String stage,Exception e){return failure(stage,e,UpdateProgress.GITHUB);}
+ static String failure(String stage,Exception e,String route){
   if(e instanceof Problem)return e.getMessage();
   String reason;
   if(e instanceof Status){
    int code=((Status)e).code;
-   reason=code==403||code==429?"GitHub 暂时限制访问，请稍后重试":"GitHub 返回 "+code+"，请稍后重试";
+   reason=code==403||code==429?route+" 暂时限制访问，请稍后重试":route+" 返回 "+code+"，请稍后重试";
   }else if(e instanceof java.net.UnknownHostException)reason="无法解析更新地址，请切换网络重试";
   else if(e instanceof java.net.SocketTimeoutException)reason="连接更新服务超时，请切换网络重试";
   else if(e instanceof javax.net.ssl.SSLException)reason="更新服务安全连接失败，请检查系统时间和网络";
@@ -114,7 +118,8 @@ public final class ReleaseUpdates extends JobService {
     HttpsURLConnection h=open(url);
     try{
      h.setUseCaches(false);h.setInstanceFollowRedirects(false);
-     h.setConnectTimeout(5000);h.setReadTimeout(target==null?6500:35000);
+     h.setConnectTimeout(latestPage?3500:5000);
+     h.setReadTimeout(latestPage?4000:target==null?6500:35000);
      if(direct&&target==null)h.setRequestProperty("Cache-Control","no-cache");
      h.setRequestProperty("User-Agent","Qingjian-Android");
      h.setRequestProperty("Accept-Encoding","identity");
@@ -151,11 +156,20 @@ public final class ReleaseUpdates extends JobService {
    catch(Problem unsafe){throw unsafe;}
    catch(IOException|JSONException unavailable){
     progress.query(UpdateProgress.DIRECT);
-    try{return directInfo(request(DIRECT+"latest.json",null));}
+    // A valid Pages manifest can still point to yesterday's release during deployment.
+    boolean stale=false;
+    try{
+     JSONObject direct=directInfo(request(DIRECT+"latest.json",null));
+     if(newer(direct.getString("name"),current))return direct;
+     stale=true;
+    }
     catch(Problem unsafe){throw unsafe;}
     catch(IOException|JSONException offline){/* Last resort: the normal release web page. */}
     progress.query(UpdateProgress.GITHUB);
-    String name=request(WEB+"latest",null);
+    String name;
+    try{name=request(WEB+"latest",null);}
+    catch(Problem unsafe){throw unsafe;}
+    catch(IOException unavailablePage){if(stale)throw new Stale();throw unavailablePage;}
     JSONObject info=new JSONObject().put("name",name);
     if(newer(name,current)){
      try{info.put("sha256",checksum(request(WEB+"download/v"+name+"/SHA256SUMS.txt",null)));}
@@ -290,9 +304,10 @@ public final class ReleaseUpdates extends JobService {
   if(current==null||!current.matches(VERSION))throw new Problem("无法读取本机版本，请重新打开青简");
   JSONObject info;
   try{info=source.latest(current);}
-  catch(Exception e){throw new Problem(failure("查询版本",e));}
+  catch(Problem problem){throw problem;}
+  catch(Exception e){throw new Problem(failure("查询版本",e,source.progress.snapshot().channel));}
   String name=info.getString("name");
-  if(!newer(name,current))return info.optBoolean("direct")?"备用站暂未发现新版":"已是最新版本";
+  if(!newer(name,current))return "已是最新版本";
   if(name.equals(d.prefs.getString("ghReady",""))){
    source.progress.verify(name,true);
    try{
@@ -307,7 +322,11 @@ public final class ReleaseUpdates extends JobService {
   catch(IOException e){throw new Problem("无法创建更新文件，请检查手机存储空间");}
   try{
    try{source.download(info,temp);}
-   catch(Exception e){throw new Problem(failure("下载 "+name,e));}
+   catch(Exception e){
+    String route=source.progress.snapshot().channel;
+    String problem=failure("下载 "+name,e,route);
+    throw new Problem(problem.contains(route)?problem:route+" · "+problem);
+   }
    source.progress.verify(name,false);
    PackageInfo p=d.ctx.getPackageManager().getPackageArchiveInfo(temp.getPath(),PackageManager.GET_SIGNATURES);
    if(p==null||!name.equals(p.versionName)||!Inbox.verifyFile(d,info.put("version",p.versionCode),temp))
@@ -351,7 +370,7 @@ public final class ReleaseUpdates extends JobService {
  static void schedule(Store d){
   migrate(d);
   JobScheduler js=d.ctx.getSystemService(JobScheduler.class);
-  if(!auto(d)){js.cancel(JOB);return;}
+  if(!auto(d)){js.cancel(JOB);js.cancel(RETRY_JOB);return;}
   JobInfo old=js.getPendingJob(JOB);
   if(old==null||old.getIntervalMillis()!=INTERVAL||!old.getService().getClassName().equals(ReleaseUpdates.class.getName())){
    js.cancel(JOB);
@@ -376,18 +395,31 @@ public final class ReleaseUpdates extends JobService {
   long last=d.prefs.getLong("ghLast",0);
   return last<=0||last>now||now-last>=(d.prefs.getBoolean("ghFailed",false)?RETRY:INTERVAL);
  }
- static void start(Store d,Runnable finish){
+ // At most one follow-up job for each failed normal check. No timer in the app.
+ static void followUp(Store d,boolean stale,boolean retryJob){
+  if(retryJob)return;
+  try{
+   JobScheduler js=d.ctx.getSystemService(JobScheduler.class);
+   if(!stale||!auto(d)){js.cancel(RETRY_JOB);return;}
+   if(js.getPendingJob(RETRY_JOB)==null)
+    js.schedule(new JobInfo.Builder(RETRY_JOB,new ComponentName(d.ctx,ReleaseUpdates.class))
+     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(RETRY).build());
+  }catch(RuntimeException ignored){} // Foreground checks still use due().
+ }
+ static void start(Store d,Runnable finish){start(d,finish,false);}
+ static void start(Store d,Runnable finish,boolean retryJob){
   Source source=new Source();
   if(!active.compareAndSet(null,source.progress)){if(finish!=null)finish.run();return;}
   refreshCards();
   new Thread(()->{
    try{
-    String result;boolean failed=false;
+    String result;boolean failed=false,stale=false;
     try{result=check(d,source);}
-    catch(Exception e){failed=true;result=e instanceof IOException&&!(e instanceof Problem)
+    catch(Exception e){failed=true;stale=e instanceof Stale;result=e instanceof IOException&&!(e instanceof Problem)
        ?"无法读取更新文件，请检查手机存储空间":failure("校验更新",e);}
     d.prefs.edit().putString("ghStatus",result).putBoolean("ghFailed",failed)
       .putLong("ghLast",System.currentTimeMillis()).apply();
+    followUp(d,stale,retryJob);
    }finally{
     active.compareAndSet(source.progress,null);refreshCards();
     if(finish!=null)finish.run();
@@ -396,7 +428,9 @@ public final class ReleaseUpdates extends JobService {
  }
  public boolean onStartJob(JobParameters p){
   Store d=Store.get(this);if(!auto(d)||active.get()!=null)return false;
-  start(d,()->jobFinished(p,false));return true;
+  boolean retry=p.getJobId()==RETRY_JOB;
+  if(retry&&(!d.prefs.getBoolean("ghFailed",false)||!due(d,System.currentTimeMillis())))return false;
+  start(d,()->jobFinished(p,false),retry);return true;
  }
  public boolean onStopJob(JobParameters p){return false;}
 

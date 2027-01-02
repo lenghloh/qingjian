@@ -148,4 +148,67 @@ public class OfflineRegression {
   assertNotNull(Main.problem(cur,null));
   PackageInfo unsigned=pkg(id,9,7);unsigned.signatures=null;assertNotNull(Main.problem(cur,unsigned));
  }
+
+ Journal.Item importItem(String merchant,String clock){
+  Journal.Item i=new Journal.Item();i.date="2024-02-29";i.time=clock;i.amount="12.50";i.cat="餐饮";i.title=merchant;return i;
+ }
+ @Test public void importTaskDoesNotSubmitTwice(){
+  java.util.List<Journal.Item> task=java.util.Arrays.asList(importItem("甲面馆","10:05:00"),importItem("乙面馆","10:10:00"));
+  task.get(1).selected=false;
+  s.saveParsed(task,"文字识别",null);s.saveParsed(task,"文字识别",null);
+  assertEquals(1,s.db.count("SELECT count(*) FROM entries"));
+  java.util.List<Journal.Item> next=java.util.Arrays.asList(importItem("甲面馆","10:05:00"),importItem("乙面馆","10:10:00"));
+  s.preview(next,"文字识别",null);
+  assertFalse(next.get(0).selected);assertTrue(next.get(1).selected);
+  View prompt=dialog().getWindow().getDecorView();
+  TextView warn=find(prompt,TextView.class,"疑似重复 · 本机账单");
+  assertNotNull(warn);tap(warn);assertTrue(next.get(0).selected);
+  tap(find(prompt,TextView.class,"确认入账（2 笔）"));
+  assertEquals(3,s.db.count("SELECT count(*) FROM entries"));
+ }
+ @Test public void importShotRetryAndAtomicCleanup()throws Exception{
+  String id=java.util.UUID.randomUUID().toString();
+  java.io.File f=ReceiptFiles.file(s.db,id);
+  assertTrue(f.createNewFile());
+  android.database.sqlite.SQLiteDatabase sql=s.db.getWritableDatabase();
+  sql.execSQL("INSERT INTO shots VALUES(?,?,?,?)",new Object[]{id,1,"已识别","test"});
+  java.util.List<Journal.Item> batch=java.util.Arrays.asList(importItem("甲面馆","10:05:00"),importItem("乙面馆","10:10:00"));
+  sql.execSQL("CREATE TRIGGER fail_import BEFORE INSERT ON entries WHEN (SELECT COUNT(*) FROM entries)>0 BEGIN SELECT RAISE(ABORT,'fail'); END");
+  s.saveParsed(batch,"截图识别",id);
+  assertEquals(0,s.db.count("SELECT count(*) FROM entries"));assertTrue(f.exists());assertEquals(1,s.shotCount());
+  sql.execSQL("DROP TRIGGER fail_import");
+  batch.get(1).selected=false;
+  s.saveParsed(batch,"截图识别",id);assertFalse(f.exists());assertEquals(0,s.shotCount());
+  s.saveParsed(java.util.Arrays.asList(importItem("甲面馆","10:05:00"),importItem("乙面馆","10:10:00")),"截图识别",id);
+  assertEquals(1,s.db.count("SELECT count(*) FROM entries"));
+  // Simulate process death after SQLite committed, before deleting the private image.
+  assertTrue(f.createNewFile());
+  sql.execSQL("INSERT INTO shots VALUES(?,?,?,?)",new Object[]{id,1,"已入账",""});
+  s.saveParsed(java.util.Collections.singletonList(importItem("丙面馆","10:20:00")),"截图识别",id);
+  assertEquals(1,s.db.count("SELECT count(*) FROM entries"));
+  Main restored=Robolectric.buildActivity(Main.class).setup().get();
+  assertFalse(f.exists());assertEquals(0,restored.db.count("SELECT count(*) FROM shots"));
+ }
+
+ @Test public void importNewScreenshotAfterPaymentAndEditLongName()throws Exception{
+  JSONObject pay=new JSONObject().put("date","2024-02-29").put("time","15:18:02").put("merchant","面馆")
+    .put("category","餐饮").put("type","支出").put("cents",1250).put("channel","微信支付");
+  s.db.insertLocal("payment",pay);
+  String id=java.util.UUID.randomUUID().toString();
+  s.db.getWritableDatabase().execSQL("INSERT INTO shots VALUES(?,?,?,?)",new Object[]{id,1,"已识别","test"});
+  Journal.Item copy=importItem("面馆","15:18:00");
+  s.preview(java.util.Collections.singletonList(copy),"截图识别",id);
+  assertFalse(copy.selected);dialog().dismiss();assertEquals(1,s.shotCount());
+  String label=java.lang.String.join("",java.util.Collections.nCopies(600,"乙"));
+  Journal.Item original=importItem(label,"18:45:00");boolean[] saved={false};
+  s.editDraft(original,()->saved[0]=true);
+  View sheet=dialog().getWindow().getDecorView();
+  EditText name=find(sheet,EditText.class,label);
+  assertNotNull(name);tap(text(sheet,"保存修改"));
+  assertFalse(saved[0]);assertEquals(label,name.getText().toString());
+  String valid=label.substring(0,120);name.setText(valid);tap(text(sheet,"保存修改"));
+  assertTrue(saved[0]);assertEquals(valid,original.title);
+  s.saveParsed(java.util.Collections.singletonList(original),"截图识别",id);
+  assertEquals(0,s.shotCount());assertEquals(2,s.db.count("SELECT count(*) FROM entries"));
+ }
 }

@@ -29,26 +29,54 @@ abstract class BookActivity extends Screen{
  String deletionWarning(boolean single){return "删除后不可恢复。";}
  protected void onCreate(Bundle b){
   super.onCreate(b);db=Store.get(this);AppTheme.apply(this);pad=(int)(16*getResources().getDisplayMetrics().density);
-  if(b==null)receiveIntent();
+  if(b!=null)restoreState(b);
+  else receiveIntent();
  }
  void receiveIntent(){
   if(Intent.ACTION_SEND.equals(getIntent().getAction())){
    String type=getIntent().getType();
-   if(type!=null&&type.startsWith("text/")){CharSequence cs=getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT);if(cs!=null&&cs.length()>0)pendingText=cs.toString();}
-   else if(type!=null&&type.startsWith("image/")){
+   String sharedText=null;
+   android.net.Uri sharedImage=null;
+   boolean invalidImage=false;
+   if(type!=null&&type.startsWith("text/")){
+    CharSequence cs=getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT);
+    if(cs!=null&&cs.length()>0)sharedText=cs.toString();
+   }else if(type!=null&&type.startsWith("image/")){
     Object stream=getIntent().getParcelableExtra(Intent.EXTRA_STREAM);
-    if(stream instanceof android.net.Uri)receive((android.net.Uri)stream);
-    else say("未收到有效图片");
+    if(stream instanceof android.net.Uri)sharedImage=(android.net.Uri)stream;
+    else invalidImage=true;
    }
    getIntent().setAction(Intent.ACTION_MAIN);
+   if(invalidImage){say("未收到有效图片");return;}
+   if(sharedText==null&&sharedImage==null)return;
+   final String text=sharedText;
+   final android.net.Uri image=sharedImage;
+   Runnable run=()->{
+    if(text!=null){
+     // onResume normally consumes this. Handles a share confirmed after resume too.
+     pendingText=text;
+     if(db.visible)getWindow().getDecorView().post(()->{
+      if(!isDestroyed()&&db.visible&&pendingText==text)consumeSharedText();
+     });
+    }else receive(image);
+   };
+   if(hasModifiedDraft()){
+    Sheet choice=Sheet.message(this,"当前账单还没保存","导入外部内容前将放弃正在编辑的内容。");
+    choice.action("继续编辑",false,null);
+    choice.action("放弃并导入",true,()->{hideSoft();resetDraftState();draw();run.run();});
+    choice.dialog.show();
+   }else run.run();
   }
  }
  String pendingText;
- protected void onStart(){super.onStart();db.visible=true;}
+ protected void onStart(){super.onStart();db.visible=true;ReceiptFiles.resumeCleanup(db);}
  protected void onStop(){db.hiddenAt=SystemClock.elapsedRealtime();db.visible=false;super.onStop();}
  protected void onDestroy(){hideOcrLoading();super.onDestroy();}
  protected void onResume(){
   super.onResume();AppTheme.apply(this);draw();
+  consumeSharedText();
+ }
+ void consumeSharedText(){
   if(pendingText!=null){String t=pendingText;pendingText=null;if(!t.trim().isEmpty())parseText(t);}
  }
  protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receiveIntent();}
@@ -172,7 +200,15 @@ abstract class BookActivity extends Screen{
   line.addView(label("›",20,MUTED,false));
   line.setOnClickListener(click);pressable(line);card.addView(line);return line;
  }
- String exportFrom,exportTo;
+ LedgerExport.Request pendingExport;
+ @Override protected void onSaveInstanceState(Bundle state){
+  super.onSaveInstanceState(state);
+  if(pendingExport!=null)pendingExport.save(state);
+ }
+ @Override protected void onRestoreInstanceState(Bundle state){
+  super.onRestoreInstanceState(state);
+  pendingExport=LedgerExport.Request.restore(state);
+ }
  interface DatePick{void run(String day);}
  String monthStart(Calendar c){Calendar t=(Calendar)c.clone();t.set(Calendar.DAY_OF_MONTH,1);return fmt("yyyy-MM-dd",t.getTime());}
  String monthEnd(Calendar c){Calendar t=(Calendar)c.clone();t.set(Calendar.DAY_OF_MONTH,t.getActualMaximum(Calendar.DAY_OF_MONTH));return fmt("yyyy-MM-dd",t.getTime());}
@@ -190,9 +226,6 @@ abstract class BookActivity extends Screen{
   final String[] range=new String[2];
   final int[] preset={0}; // 0=本月 1=上月 2=近3月 3=今年 4=全部 5=自定义
   range[0]=monthStart(now);range[1]=today;
-  if(LedgerExport.summarize(db,range[0],range[1]).count==0&&allInfo.count>0){
-   preset[0]=4;range[0]=null;range[1]=null;
-  }
 
   LinearLayout root=layout(false);
   root.addView(sheetHeader("明细","导出账单","UTF-8 CSV 表格 · Excel 与 WPS 可直接打开",v->dlg[0].dismiss()));
@@ -305,9 +338,9 @@ abstract class BookActivity extends Screen{
   final TextView go=label("导出 CSV",15,WHITE,true);go.setGravity(Gravity.CENTER);go.setMinHeight(dp(48));
   go.setOnClickListener(v->{
    if(lastCount[0]<=0){say("该时间段内没有可导出的账单");return;}
-   exportFrom=range[0];exportTo=range[1];
+   if(preset[0]!=4&&(range[0]==null||range[1]==null)){say("请重新选择导出日期");return;}
    dlg[0].dismiss();
-   launchExportPicker(exportFrom,exportTo);
+   launchExportPicker(range[0],range[1]);
   });
   pressable(go);
   footer.addView(go,new LinearLayout.LayoutParams(0,-2,1.55f));
@@ -343,13 +376,19 @@ abstract class BookActivity extends Screen{
   dlg[0].show();
  }
  void launchExportPicker(String fromDay,String toDay){
+  LedgerExport.Request request=LedgerExport.Request.begin(db,fromDay,toDay);
+  if(request==null){say("无法确认导出范围，请重新选择");return;}
+  pendingExport=request;
   String tag;
   if(fromDay==null&&toDay==null)tag="全部-"+fmt("yyyyMMdd",new Date());
   else if(fromDay!=null&&fromDay.equals(toDay))tag=fromDay.replace("-","");
   else tag=(fromDay==null?"起":fromDay.replace("-",""))+"至"+(toDay==null?"今":toDay.replace("-",""));
   Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv")
    .putExtra(Intent.EXTRA_LOCAL_ONLY,true).putExtra(Intent.EXTRA_TITLE,"青简账单-"+tag+".csv");
-  try{startActivityForResult(i,6);}catch(ActivityNotFoundException e){say("请先启用系统文件管理器");}
+  try{startActivityForResult(i,request.code);}catch(RuntimeException e){
+   pendingExport=null;LedgerExport.Request.consume(db,request,request.code);
+   say("无法打开系统文件管理器，请重新选择导出范围");
+  }
  }
  void pickPrettyDate(String title,String initialDay,final String rangeStart,final String rangeEnd,final boolean pickStart,final DatePick onPick){
   pickPrettyDate(title,initialDay,rangeStart,rangeEnd,pickStart,Screen.DAILY,onPick);
@@ -486,9 +525,8 @@ abstract class BookActivity extends Screen{
   dlg[0]=sheetDialog(root,true);
   dlg[0].show();
  }
- void saveExport(android.net.Uri uri){
-  if(uri==null||!"content".equals(uri.getScheme()))return;
-  final String from=exportFrom,to=exportTo;
+ void saveExport(LedgerExport.Request request,android.net.Uri uri){
+  final String from=request.from,to=request.to;
   new Thread(()->{
    try{
     int count;
@@ -502,7 +540,7 @@ abstract class BookActivity extends Screen{
   }).start();
  }
  int shotCount(){
-  try{return (int)DatabaseUtils.longForQuery(db.getReadableDatabase(),"SELECT count(*) FROM shots",null);}
+  try{return (int)DatabaseUtils.longForQuery(db.getReadableDatabase(),"SELECT count(*) FROM shots WHERE "+ReceiptFiles.PENDING,null);}
   catch(Exception e){return 0;}
  }
  void shotsBanner(){
@@ -568,7 +606,7 @@ abstract class BookActivity extends Screen{
  }
  void shotsScreen(){
   ArrayList<String[]> list=new ArrayList<>();
-  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,stamp,state,detail FROM shots ORDER BY stamp DESC LIMIT 30",null)){
+  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,stamp,state,detail FROM shots WHERE "+ReceiptFiles.PENDING+" ORDER BY stamp DESC LIMIT 30",null)){
    while(c.moveToNext())list.add(new String[]{c.getString(0),String.valueOf(c.getLong(1)),c.getString(2),c.getString(3)});
   }catch(Exception ignored){}
   if(list.isEmpty()){
@@ -742,7 +780,7 @@ abstract class BookActivity extends Screen{
   new Thread(()->{
    String state,detail;List<Journal.Item> items=null;
    try{
-    db.getWritableDatabase().execSQL("UPDATE shots SET state='识别中',detail='正在本机识别…' WHERE id=?",new Object[]{id});
+    db.getWritableDatabase().execSQL("UPDATE shots SET state='识别中',detail='正在本机识别…' WHERE id=? AND "+ReceiptFiles.PENDING,new Object[]{id});
     runOnUiThread(()->{if(addStep==1||shotsPage)draw();});
     String text=Ocr.recognize(BookActivity.this,ReceiptFiles.file(db,id));
     items=Journal.parse(text,true);
@@ -756,7 +794,10 @@ abstract class BookActivity extends Screen{
    final String fs=state,fd=detail;final List<Journal.Item> fi=items;
    runOnUiThread(()->{
     ocrBusy=false;hideOcrLoading();
-    try{db.getWritableDatabase().execSQL("UPDATE shots SET state=?,detail=? WHERE id=?",new Object[]{fs,fd,id});}catch(Exception ignored){}
+    try{
+     ContentValues result=new ContentValues();result.put("state",fs);result.put("detail",fd);
+     if(db.getWritableDatabase().update("shots",result,"id=? AND "+ReceiptFiles.PENDING,new String[]{id})==0)return;
+    }catch(Exception ignored){}
     if(isDestroyed())return;
     if(addStep!=1&&!shotsPage){say("截图处理完成，请在未入账截图查看");return;}
     if(fi!=null&&!fi.isEmpty()){draw();preview(fi,"截图识别",id);}
@@ -828,8 +869,8 @@ abstract class BookActivity extends Screen{
   return "时间待补".equals(tm)?d+" · 时间待补":d+" "+tm;
  }
  interface Done{void run();}
- void editDraft(final Journal.Item it,final Done done){editDraft(it,done,"保存修改");}
- void editDraft(final Journal.Item it,final Done done,String buttonText){
+ Dialog editDraft(final Journal.Item it,final Done done){return editDraft(it,done,"保存修改");}
+ Dialog editDraft(final Journal.Item it,final Done done,String buttonText){
   final Dialog[] dlg=new Dialog[1];
   JSONObject types=Topics.typesFor(db,it.project);
   final String[] selCat={it.cat},event={Topics.decodeEvent(types,it.project)},role={Topics.decodeRole(types,it.project)};
@@ -928,12 +969,16 @@ abstract class BookActivity extends Screen{
    String a=amt.getText().toString().trim();
    if(!a.matches("[0-9]{1,9}(\\.[0-9]{1,2})?")||Double.parseDouble(a)<=0){say("请检查金额");return;}
    try{
-    it.date=fmt("yyyy-MM-dd",date.getTime());it.time=clock[0];
-    it.amount=a;it.kind=selKind[0];it.reimbursable="支出".equals(it.kind)&&claim.isChecked();
-    it.cat=selCat[0];it.project=Topics.encode(event[0],role[0]);
-    it.title=title.getText().toString().trim().isEmpty()?Topics.leaf(it.cat):title.getText().toString().trim();
-    it.memo=memo.value();
-    if(it.title.length()>80)it.title=it.title.substring(0,80);
+    Journal.Item edit=new Journal.Item();
+    edit.date=fmt("yyyy-MM-dd",date.getTime());edit.time=clock[0];
+    edit.amount=a;edit.kind=selKind[0];edit.reimbursable="支出".equals(edit.kind)&&claim.isChecked();
+    edit.cat=selCat[0];edit.project=Topics.encode(event[0],role[0]);
+    edit.title=title.getText().toString().trim().isEmpty()?Topics.leaf(edit.cat):title.getText().toString().trim();
+    edit.memo=memo.value();
+    String issue=SyncFields.error(ReceiptImport.data(edit,""));
+    if(!issue.isEmpty()){say(issue);return;}
+    it.date=edit.date;it.time=edit.time;it.amount=a;it.kind=edit.kind;it.reimbursable=edit.reimbursable;
+    it.cat=edit.cat;it.project=edit.project;it.title=edit.title;it.memo=edit.memo;
     hideSoft();dlg[0].dismiss();done.run();
    }catch(Exception ex){say("内容太长");}
   });pressable(ok);
@@ -944,39 +989,54 @@ abstract class BookActivity extends Screen{
   root.addView(sv,new LinearLayout.LayoutParams(-1,-2));
   dlg[0]=sheetDialog(root,true);
   dlg[0].show();
+  return dlg[0];
  }
+ final ReceiptImport imports=new ReceiptImport();
  void preview(final List<Journal.Item> items,final String source,final String shotId){
+  final Map<Journal.Item,String> warnings;
+  try{warnings=ReceiptImport.inspect(db,items);}
+  catch(Exception failed){say("暂时无法核对已有账单，请稍后重试");return;}
+  for(Journal.Item item:warnings.keySet())item.selected=false;
+  final Map<Journal.Item,String> approved=new IdentityHashMap<>();
   final Dialog[] dlg=new Dialog[1];
   LinearLayout root=layout(false);
   String iconName="截图识别".equals(source)?"识别":"粘贴";
-  root.addView(sheetHeader(iconName,"核对识别结果",source+" · 点卡片可修改详情",v->dlg[0].dismiss()));
+  root.addView(sheetHeader(iconName,"核对识别结果",warnings.isEmpty()?source+" · 点卡片可修改详情":"疑似重复已取消勾选，确为另一笔可重新勾选",v->dlg[0].dismiss()));
 
   // 顶部实时汇总条
   LinearLayout sumWrap=layout(true);sumWrap.setPadding(dp(16),0,dp(16),dp(10));
   LinearLayout sumCard=layout(true);sumCard.setBackground(strokeBox(MINT,MINT_DEEP,1f,14));sumCard.setPadding(dp(13),dp(9),dp(13),dp(9));
   final TextView sumLeft=num(label("",12,GREEN,true));
   final TextView sumRight=num(label("",13,INK,true));
-  fill(sumCard,sumLeft);sumCard.addView(sumRight);
+  sumCard.addView(sumLeft);space(sumCard,8);sumRight.setGravity(Gravity.END);fill(sumCard,sumRight);
   sumWrap.addView(sumCard,size(-1,-2));
   root.addView(sumWrap);
 
   // 底部按钮（先声明以便汇总回调更新计数）
   final TextView saveBtn=label("确认入账",15,WHITE,true);
   final Runnable updateSummary=()->{
-   int sel=0;long outCents=0,inCents=0;boolean include=db.includeReimbursable();
+   int sel=0,other=0;long outCents=0,inCents=0,refund=0;boolean include=db.includeReimbursable();
    for(Journal.Item it:items){
     if(!it.selected)continue;
     sel++;
     try{
-     if(it.reimbursable&&!include)continue;
+     if(it.reimbursable&&!include&&"支出".equals(it.kind))continue;
      long c=it.cents();
-     if("收入".equals(it.kind)||"退款".equals(it.kind))inCents+=c;else outCents+=c;
+     if("收入".equals(it.kind))inCents+=c;
+     else if("退款".equals(it.kind))refund+=c;
+     else if("支出".equals(it.kind))outCents+=c;
+     else other++;
     }catch(Exception ignored){}
    }
    sumLeft.setText("已选 "+sel+" / "+items.size()+" 笔");
    StringBuilder sb=new StringBuilder();
    if(outCents>0)sb.append("支出 ").append(money(outCents));
    if(inCents>0){if(sb.length()>0)sb.append(" · ");sb.append("收入 ").append(money(inCents));}
+   if(refund>0){
+    if(sb.length()>0)sb.append(" · ");
+    sb.append("退款 ").append(money(refund)).append(" · 净支出 ").append(money(outCents-refund));
+   }
+   if(other>0){if(sb.length()>0)sb.append(" · ");sb.append(other).append(" 笔不计收支");}
    if(sb.length()==0)sb.append(sel>0?"可报销 · 未计入支出":"未勾选账目");
    sumRight.setText(sb.toString());
    saveBtn.setText(sel>0?"确认入账（"+sel+" 笔）":"请先勾选账目");
@@ -989,18 +1049,21 @@ abstract class BookActivity extends Screen{
    it.cat=db.recognizedCategory(it.cat,"收入".equals(it.kind)||"退款".equals(it.kind));
    final LinearLayout card=layout(true);card.setPadding(dp(11),dp(11),dp(12),dp(11));
    card.setBackground(pressCardBg(16));elevate(card,1f);
-   card.setAlpha(it.selected?1f:0.52f);
+   card.setAlpha(it.selected||warnings.containsKey(it)?1f:0.52f);
 
    // 自定义圆角勾选框
    final TextView check=label(it.selected?"✓":"",13,WHITE,true);check.setGravity(Gravity.CENTER);
    check.setBackground(it.selected?box(GREEN,8):strokeBox(WHITE,LINE,1.5f,8));
    FrameLayout checkHit=new FrameLayout(this);checkHit.setPadding(dp(2),dp(6),dp(10),dp(6));
    checkHit.addView(check,new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
+   checkHit.setContentDescription((it.selected?"取消勾选":"勾选")+it.title);
    checkHit.setOnClickListener(v->{
     it.selected=!it.selected;
+    if(it.selected&&warnings.containsKey(it))approved.put(it,warnings.get(it));else approved.remove(it);
+    checkHit.setContentDescription((it.selected?"取消勾选":"勾选")+it.title);
     check.setText(it.selected?"✓":"");
     check.setBackground(it.selected?box(GREEN,8):strokeBox(WHITE,LINE,1.5f,8));
-    card.setAlpha(it.selected?1f:0.52f);
+    card.setAlpha(it.selected||warnings.containsKey(it)?1f:0.52f);
     updateSummary.run();
    });
    card.addView(checkHit);
@@ -1011,6 +1074,10 @@ abstract class BookActivity extends Screen{
    LinearLayout mid=layout(false);mid.setPadding(dp(10),0,dp(8),0);
    final TextView title=label(Topics.title(it.cat,it.title,it.memo),15,INK,true);fit(title);
    mid.addView(title);space(mid,5);
+   if(warnings.containsKey(it)){
+    TextView warning=label("疑似重复 · "+warnings.get(it),12,SPENT_TEXT,true);
+    warning.setOnClickListener(v->checkHit.performClick());mid.addView(warning);space(mid,4);
+   }
 
    LinearLayout metaRow=layout(true);
    final TextView catPill=label(Topics.display(it.cat),11,GREEN,true);
@@ -1035,6 +1102,10 @@ abstract class BookActivity extends Screen{
    card.addView(right);
 
    card.setOnClickListener(v->editDraft(it,()->{
+    if(warnings.containsKey(it)){
+     dlg[0].dismiss();preview(items,source,shotId);return;
+    }
+    checkHit.setContentDescription((it.selected?"取消勾选":"勾选")+it.title);
     categoryIcon.setCat(it.cat,catColor(it.cat));
     title.setText(Topics.title(it.cat,it.title,it.memo));
     tintCat.run();
@@ -1062,7 +1133,7 @@ abstract class BookActivity extends Screen{
   saveBtn.setOnClickListener(v->{
    int sel=0;for(Journal.Item it:items)if(it.selected)sel++;
    if(sel==0){say("请先勾选要入账的记录");return;}
-   dlg[0].dismiss();saveParsed(items,source,shotId);
+   saveParsed(items,source,shotId,approved,dlg[0]);
   });pressable(saveBtn);
   footer.addView(saveBtn,new LinearLayout.LayoutParams(0,-2,1.65f));
   root.addView(footer);
@@ -1072,36 +1143,24 @@ abstract class BookActivity extends Screen{
   dlg[0].show();
  }
  void saveParsed(List<Journal.Item> items,String source,String shotId){
-  int n=0;
-  Calendar first=null;
-  android.database.sqlite.SQLiteDatabase sql=db.getWritableDatabase();
-  try{
-   sql.beginTransactionNonExclusive();
-   try{
-   for(Journal.Item it:items){
-    if(!it.selected)continue;
-    long cents=it.cents();if(cents<=0)continue;
-    String id=UUID.randomUUID().toString();
-    String amount=String.format(Locale.US,"%.2f",cents/100.0);
-    String time=it.time==null?"":it.time;
-    String noteText=it.memo==null||it.memo.isEmpty()?(Topics.placeholder(it.title,it.cat)||Topics.leaf(it.cat).equals(it.title)?"":it.title):it.memo;
-    JSONObject o=new JSONObject().put("date",it.date).put("time",time).put("merchant",it.title).put("category",it.cat).put("type",it.kind).put("amount",amount).put("cents",cents).put("channel",source).put("project",it.project).put("note",noteText).put("reimbursable",it.reimbursable).put("ref",id);
-    db.insertLocal(id,o);if(n==0)first=calendarFor(it.date);n++;
-   }
-   sql.setTransactionSuccessful();
-   }finally{sql.endTransaction();}
-  }catch(Exception e){say("本次未入账，请检查后重试");return;}
-  if(first!=null)month=first;
-  if(n==0){say("没有勾选账目");return;}
-  if(shotId!=null)ReceiptFiles.finish(db,shotId);
-  if(shotsPage&&shotCount()>0){draw();}
-  else home(0);
-  say("已记入 "+n+" 笔");
-  if(n>0)autoSend();
+  saveParsed(items,source,shotId,Collections.emptyMap(),null);
+ }
+ void saveParsed(List<Journal.Item> items,String source,String shotId,Map<Journal.Item,String> approved,Dialog preview){
+  ReceiptImport.Result result=imports.save(db,items,source,shotId,approved);
+  if(!result.error.isEmpty()){say(result.error);return;}
+  if(preview!=null)preview.dismiss();
+  if(result.closed){say("本次导入已处理");return;}
+  if(result.recheck){
+   say("发现可能重复的记录，请重新核对");preview(items,source,shotId);return;
+  }
+  month=calendarFor(result.first);
+  if(shotsPage&&shotCount()>0)draw();else home(0);
+  say("已记入 "+result.count+" 笔");autoSend();
  }
  // ============ 记一笔 / 修改 / 删除 ============
  void saveQuick(String type,String cat,String amount,String note,Calendar day){
   try{
+   if("收入".equals(type))type=typeFor(cat,true,type);
    String raw=amount.endsWith(".")?amount.substring(0,amount.length()-1):amount;
    if(!raw.matches("[0-9]{1,9}(\\.[0-9]{1,2})?")||Double.parseDouble(raw)<=0)throw new Exception();
    String amt=String.format(Locale.US,"%.2f",Double.parseDouble(raw));long cents=Store.cents(amt);
@@ -1109,13 +1168,17 @@ abstract class BookActivity extends Screen{
    String id=UUID.randomUUID().toString();
    if(!Topics.supportsRole(db,cat))addRole="";
    JSONObject o=new JSONObject().put("date",fmt("yyyy-MM-dd",day.getTime())).put("time",fmt("HH:mm:ss",day.getTime())).put("merchant",note.isEmpty()?Topics.leaf(cat):note).put("category",cat).put("type",type).put("amount",amt).put("cents",cents).put("channel","手动记账").put("reimbursable","支出".equals(type)&&addReimbursable).put("project",chosenProject(day)).put("note",note).put("ref",id);
+   String issue=SyncFields.error(o);
+   if(!issue.isEmpty()){say(issue);return;}
    db.insertLocal(id,o);
-   addProject=null;addRole="";clearSubpages();clearSelection();addStep=0;addReimbursable=false;addNoteText=addNotePath="";addAmount="0";if(tab!=CALENDAR)tab=0;filter="";query="";flow=tab==CALENDAR?"all":"out";limit=40;month=(Calendar)day.clone();
+   resetDraftState();clearSubpages();clearSelection();if(tab!=CALENDAR)tab=0;filter="";query="";flow=tab==CALENDAR?"all":"out";limit=40;month=(Calendar)day.clone();
    draw();say("已记下 "+Topics.display(cat)+" "+money(cents));
    autoSend();
   }catch(Exception e){say("请输入大于 0 的金额");}
  }
  void saveEdit(Entry e,JSONObject f){
+  String issue=SyncFields.error(f,true);
+  if(!issue.isEmpty()){say(issue);return;}
   try{
    if(mutateRows(Collections.singleton(e.key()),f,false)!=1){
     draw();say("未能修改，账单可能已变化，请重新核对");return;
@@ -1137,8 +1200,20 @@ abstract class BookActivity extends Screen{
   autoSend();
  }
  protected void onActivityResult(int a,int b,Intent data){
-  super.onActivityResult(a,b,data);if(b!=RESULT_OK||data==null)return;
+  super.onActivityResult(a,b,data);
+  if(LedgerExport.Request.accepts(a)){
+   LedgerExport.Request request=pendingExport;
+   if(request!=null&&request.code!=a)return;
+   pendingExport=null;
+   boolean accepted=LedgerExport.Request.consume(db,request,a);
+   if(b!=RESULT_OK)return;
+   android.net.Uri uri=data==null?null:data.getData();
+   if(!accepted||uri==null||!"content".equals(uri.getScheme())){
+    say("导出请求已失效，请重新选择日期和保存位置");return;
+   }
+   saveExport(request,uri);return;
+  }
+  if(b!=RESULT_OK||data==null)return;
   if(a==4){startOcr(data.getData());return;}
-  if(a==6){saveExport(data.getData());return;}
  }
 }

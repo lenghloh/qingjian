@@ -34,8 +34,31 @@ abstract class LocalStore extends SQLiteOpenHelper{
  Set<String> hidden(boolean income){
   return prefs.getStringSet(removedKey(income),prefs.getStringSet("removedCategories",Collections.emptySet()));
  }
+ static String aliasKey(String root,boolean income){return (income?"categoryAlias.in.":"categoryAlias.out.")+root;}
+ static void categoryAlias(SharedPreferences.Editor edit,String current,String name,boolean from,boolean to){
+  // Adding/restoring an old name must stop any prior redirection.
+  edit.remove(aliasKey(name,to));
+  if(current!=null&&!current.equals(name)&&from==to)edit.putString(aliasKey(current,from),name);
+  else if(current!=null&&from!=to)edit.remove(aliasKey(current,from));
+ }
  String recognizedCategory(String name,boolean income){
-  return Categories.recognized(name,hidden(income));
+  if(name==null||name.isEmpty())return "待分类";
+  int slash=name.indexOf('/');
+  String root=slash<0?name:name.substring(0,slash);
+  Set<String> removed=hidden(income);
+  if(!removed.contains(root))return name;
+  Set<String> seen=new HashSet<>();
+  while(removed.contains(root)){
+   if(!seen.add(root))return "待分类";
+   root=prefs.getString(aliasKey(root,income),"");
+   if(root.isEmpty())return "待分类";
+  }
+  // A renamed custom category may have since been moved to the other side.
+  try{
+   JSONArray active=new JSONArray(prefs.getString(income?"customCats.in":"customCats.out","[]"));
+   for(int i=0;i<active.length();i++)if(root.equals(active.optString(i)))return slash<0?root:root+name.substring(slash);
+  }catch(JSONException ignored){}
+  return "待分类";
  }
  static void tables(SQLiteDatabase db){
   db.execSQL("CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,stamp INTEGER, data TEXT,state TEXT,day TEXT)");

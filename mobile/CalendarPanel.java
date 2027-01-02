@@ -14,7 +14,7 @@ final class CalendarPanel {
  void changeMonth(int step){
   ui.month.set(Calendar.DAY_OF_MONTH,1);ui.month.add(Calendar.MONTH,step);
   if(ui.ym().equals(ui.fmt("yyyy-MM",new Date())))ui.month=Calendar.getInstance();
-  ui.home(CALENDAR);
+  ui.changeDateOnTab();
  }
  void calendarView(Report report){
   DayBook book=report.calendar;

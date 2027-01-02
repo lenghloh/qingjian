@@ -33,7 +33,7 @@ Invoke-Checked "$b/aapt2.exe" compile --dir "$vectors/res" -o "$vectors/icons.zi
 Invoke-Checked "$b/aapt2.exe" compile --dir mobile/res -o "$work/res.zip"
 Invoke-Checked "$b/aapt2.exe" link --java "$work/generated" -A "$work/assets" -I $api --manifest "$work/AndroidManifest.xml" -o "$work/app.apk" "$work/res.zip" "$vectors/icons.zip"
 $sources=@(Get-ChildItem mobile/*.java | Where-Object {
- !$offline -or $_.Name -notin @("Main.java","Store.java","Scan.java","Mesh.java","Sync.java","Inbox.java","QuickWidget.java","TodayWidget.java","WidgetTheme.java","WidgetConfigActivity.java","ReleaseUpdates.java")
+ !$offline -or $_.Name -notin @("Main.java","Store.java","Scan.java","Mesh.java","Sync.java","Inbox.java","QuickWidget.java","TodayWidget.java","WidgetTheme.java","WidgetConfigActivity.java","ReleaseUpdates.java","SyncIssues.java")
 } | ForEach-Object {$_.FullName})
 $libs=@(".build/ocr/classes.jar")
 $native=@("lib/arm64-v8a/libonnxruntime.so","lib/arm64-v8a/libonnxruntime4j_jni.so")

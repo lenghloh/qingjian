@@ -24,9 +24,27 @@ class ReceiptFiles {
   }catch(Exception e){f.delete();throw e;}
   return id;
  }
+ static final String PENDING="state IS NOT '已入账'";
+ // Claim a screenshot exactly once, in the same transaction as its entries.
+ static boolean markComplete(android.database.sqlite.SQLiteDatabase sql,String id){
+  ContentValues done=new ContentValues();done.put("state","已入账");done.put("detail","");
+  return sql.update("shots",done,"id=? AND "+PENDING,new String[]{id})==1;
+ }
  static void finish(Store db,String id){
-  db.getWritableDatabase().execSQL("DELETE FROM shots WHERE id=?",new Object[]{id});
-  file(db,id).delete();
+  markComplete(db.getWritableDatabase(),id);cleanup(db,id);
+ }
+ static void cleanup(Store db,String id){
+  try{
+   File f=file(db,id);
+   if(!f.exists()||f.delete())db.getWritableDatabase().delete("shots","id=? AND state='已入账'",new String[]{id});
+  }catch(RuntimeException ignored){/* Keep marker; retry after restart. */}
+ }
+ static void resumeCleanup(Store db){
+  ArrayList<String> pending=new ArrayList<>();
+  try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id FROM shots WHERE state='已入账'",null)){
+   while(c.moveToNext())pending.add(c.getString(0));
+  }
+  for(String id:pending)cleanup(db,id);
  }
  static void copy(InputStream in,OutputStream out,int limit)throws IOException{
   byte[] buf=new byte[16384];int n;while((n=in.read(buf))!=-1){limit-=n;if(limit<0)throw new IOException();out.write(buf,0,n);}

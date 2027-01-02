@@ -158,5 +158,37 @@ try{
  assert.equal(echoed.note,longNote);assert.equal(echoed.merchant,longNote)
  assert.equal((await post([{...longItem,ref:crypto.randomUUID(),note:'长'.repeat(513)}],phone))[0],400)
  console.log('long manual note round trip and overflow rejection OK')
+ // A desktop deletion must survive a client replay after the append reply was lost.
+ const source={...twins[0],ref:crypto.randomUUID()}
+ const initial=(await post([source],phone))[1][0]
+ assert.equal(initial.r,'ok')
+ edit('remove',{id:initial.id})
+ const checkpoint=(await changes(beforeCancel.next)).next
+ for(let i=0;i<2;i++)assert.deepEqual((await post([source],phone))[1],[{r:'removed',id:initial.id}])
+ assert.deepEqual((await changes(checkpoint)).rows,[])
+ const replacement=(await post([{...source,ref:crypto.randomUUID()}],phone))[1][0]
+ assert.equal(replacement.r,'ok');assert.notEqual(replacement.id,initial.id)
+ console.log('Desktop deletion survives two append replays, new ref accepted OK')
+ const mixed=[{...source,ref:crypto.randomUUID(),note:'长'.repeat(513)},
+  ...Array.from({length:29},()=>({...source,ref:crypto.randomUUID(),note:'字'.repeat(512)}))]
+ const [mixedStatus,mixedAck]=await post(mixed,phone)
+ assert.equal(mixedStatus,200)
+ assert.equal(mixedAck[0].r,'invalid')
+ assert.equal(mixedAck.length,30)
+ assert.equal(new Set(mixedAck.slice(1).filter(x=>x.r==='ok').map(x=>x.id)).size,29)
+ mixed[0].note='修正后'
+ const repaired=(await post(mixed,phone))[1]
+ assert.equal(repaired[0].r,'ok')
+ assert.deepEqual(repaired.slice(1),mixedAck.slice(1))
+ const batch={...source,ref:crypto.randomUUID()}
+ const [a,b]=JSON.parse(edit('add',[batch,batch]))
+ assert.equal(a.id,b.id)
+ assert.equal(b.status,'已接收')
+ edit('edit',[{id:a.id,note:'新备注'},{id:a.id,merchant:'新商家'}])
+ const result=JSON.parse(execFileSync(process.execPath,['ledger.mjs','list'],{cwd})).find(row=>row.id===a.id)
+ assert.equal(result.note,'新备注');assert.equal(result.merchant,'新商家')
+ edit('remove',[{id:a.id},{id:a.id}])
+ assert.equal(JSON.parse(edit('add',batch))[0].status,'已删除')
+ console.log('Mixed append isolates invalid row; in-batch edits, replays and deletes OK')
  if(testOcr)console.log('OCR, replay, cleanup, snapshot, authentication OK')
 }finally{clearTimeout(timer);p.kill()}

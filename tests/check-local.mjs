@@ -25,6 +25,10 @@ const sql=(src,start)=>resolve(src).split('"').find(x=>x.startsWith(start))
 const exp=read('LedgerExport').split('String QUERY=')[1].split(';')[0].trim().replace(/Store\.LOCAL_ROWS/gu,JSON.stringify(active))
 const all=Array.from(exp.matchAll(/"([^"]+)"/g),m=>m[1]).join('')
 const list=sql(screen,'SELECT id,data FROM entries')
+// Execute the Android snapshot SQL verbatim for both new and upgraded ledgers.
+const unionExpression=read('LedgerRows').split('final String SQL=')[1].split(';')[0]
+ .replace('Screen.LOCAL_RANGE',JSON.stringify(list))
+const snapshot=Array.from(unionExpression.matchAll(/"([^"]+)"/g),m=>m[1]).join('')
 const upload=sql(sync,'SELECT id,data FROM entries')
 const schema=Array.from(store.matchAll(/execSQL\("(CREATE [^"]+)"/g),m=>m[1])
 for(const upgrade of [true,false]){
@@ -69,6 +73,12 @@ for(const upgrade of [true,false]){
  assert.deepEqual(JSON.parse(exported[0].data),edited)
  assert.equal(exported.at(-1).reimbursable,1)
  assert.equal(exported.at(-1).memo,'已在手机保存')
+ const readBoth=(lo,hi)=>db.prepare(snapshot).all(lo,hi,lo,hi)
+ const combinedLedgerRows=readBoth('0000-00-00','9999-99-99')
+ assert.equal(combinedLedgerRows.length,exported.length)
+ assert.equal(combinedLedgerRows.filter(v=>v.id===11&&v.reimbursable===1).length,1)
+ assert.deepEqual(readBoth(edited.date,edited.date).map(v=>v.id),['id1'])
+ assert.ok(!combinedLedgerRows.some(v=>['cancel','missing','id2'].includes(v.id)))
  // A partial batch edit reads the old project, kind, day and category from the same mirror row.
  const source=db.prepare(sql(screen,'SELECT project,kind,day,category FROM mirror WHERE id=')).get(11)
  assert.equal(source.kind,'支出')

@@ -92,5 +92,141 @@ const roleCsv=fs.readFileSync(await roles.path(),'utf8')
 assert.ok(roleCsv.includes('CP31 · 昔涟')&&roleCsv.includes('外拍 · 昔涟'))
 assert.ok(!roleCsv.includes('昔涟外拍')&&!roleCsv.includes('遐蝶'))
 console.log('dashboard + AI titles + activity / role filtering and CSV OK')
+
+// The dashboard must not lose its local date while it remains open overnight.
+const roll=await b.newPage({timezoneId:"Asia/Shanghai"})
+await roll.clock.setFixedTime(new Date('2028-12-31T23:59:59+08:00'))
+const typed=['支出','收入','退款','转账','还款','垫付','收回'].map((type,i)=>({
+ id:i+1,date:'2028-12-31',time:'13:12',category:'测试',merchant:type+'示例',type,cents:[10000,5000,2000,3000,3000,2500,2500][i]
+}))
+await roll.goto(require('url').pathToFileURL(path.join(dir,'我的账本.html')).href)
+await roll.waitForFunction(()=>document.querySelector('#state').textContent.includes('已连接'))
+fs.writeFileSync(path.join(dir,'账目.js'),'window.updateLedger('+JSON.stringify(typed)+')')
+await roll.evaluate(rows=>window.updateLedger(rows),typed)
+assert.deepEqual(await roll.locator('#cntAll,#cntOut,#cntIn').allTextContents(),['7','1','1'])
+assert.equal(await roll.textContent('#cost'),'¥80.00')
+assert.equal(await roll.textContent('#income'),'¥50.00')
+assert.match(await roll.textContent('#net'),/[-−]¥30\.00/)
+for(const filter of ['in','out']){
+ await roll.click('.seg-btn[data-flow="'+filter+'"]')
+ const what=filter==='in'?'收入':'支出'
+ assert.deepEqual(await roll.locator('.row-merchant').allTextContents(),[what+'示例'])
+ await roll.click('#exportBtn')
+ const [dl]=await Promise.all([roll.waitForEvent('download'),roll.click('#downloadCsv')])
+ const lines=fs.readFileSync(await dl.path(),'utf8').trim().split('\r\n')
+ assert.equal(lines.length,2);assert.ok(lines[1].includes(what+'示例'))
+}
+await roll.click('.seg-btn[data-flow="all"]')
+await roll.click('#exportBtn')
+await roll.click('[data-range=year]')
+await roll.clock.setFixedTime(new Date('2029-01-01T00:00:10+08:00'))
+await roll.evaluate(rows=>window.updateLedger(rows),typed)
+assert.equal(await roll.inputValue('#month'),'2029-01')
+assert.equal(await roll.inputValue('#exportFrom'),'2029-01-01')
+await roll.click('#closeExport')
+await roll.fill('#month','2028-12')
+assert.doesNotMatch(await roll.locator('.date-group-head').first().innerText(),/今天/)
+await roll.click('#exportBtn')
+await roll.fill('#exportFrom','2028-02-29')
+await roll.clock.setFixedTime(new Date('2032-02-29T12:00:00+08:00'))
+await roll.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+assert.equal(await roll.inputValue('#month'),'2028-12')
+assert.equal(await roll.inputValue('#exportFrom'),'2028-02-29')
+await roll.click('#closeExport')
+await roll.click('#todayBtn')
+assert.equal(await roll.inputValue('#month'),'2032-02')
+await roll.clock.setFixedTime(new Date('2032-03-01T00:00:10+08:00'))
+await roll.evaluate(()=>refresh())
+assert.equal(await roll.inputValue('#month'),'2032-03')
+console.log('Strict flow, filtered CSV, calendar rollover and custom range OK')
+
+// F04 + F05 + F10 + responsive / 200% zoom / reduced-motion checks
+const ui=await b.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'})
+const sampleRows=[
+ {id:1,date:'2026-09-01',time:'09:00',category:'餐饮',merchant:'早餐',type:'支出',cents:1500,project:''},
+ {id:2,date:'2026-09-02',time:'12:00',category:'餐饮',merchant:'退款单',type:'退款',cents:2000,project:''},
+ {id:3,date:'2026-09-05',time:'14:00',category:'交通',merchant:'地铁',type:'支出',cents:600,project:''},
+ {id:4,date:'2026-09-10',time:'18:00',category:'<img src=x onerror=alert(1)>',merchant:'安全分类',type:'支出',cents:3200,project:''},
+ {id:5,date:'2026-09-15',time:'19:00',category:'娱乐',merchant:'电影',type:'支出',cents:4500,project:''},
+ {id:6,date:'2026-09-20',time:'20:00',category:'购物',merchant:'日用品',type:'支出',cents:2800,project:''},
+ {id:7,date:'2026-09-30',time:'21:00',category:'其他',merchant:'月末单',type:'支出',cents:1900,project:''},
+ {id:8,date:'2026-08-10',time:'10:00',category:'Cosplay',merchant:'假发',type:'支出',cents:8800,project:'其他月项目'}
+]
+await ui.goto(require('url').pathToFileURL(path.join(dir,'我的账本.html')).href)
+await ui.evaluate(rows=>window.updateLedger(rows),sampleRows)
+await ui.fill('#month','2026-09')
+await ui.waitForSelector('.row')
+assert.equal(await ui.locator('.row').count(),7)
+
+// F04: daily-col focusable with roving tabindex, arrow keys, Home/End, refund & zero day labels, tap toggle
+const cols=ui.locator('#dailyChart .daily-col')
+assert.equal(await cols.count(),30)
+const tabStops=await cols.evaluateAll(elms=>elms.map(e=>e.tabIndex))
+assert.equal(tabStops.filter(t=>t===0).length,1)
+assert.equal(tabStops.filter(t=>t===-1).length,29)
+await ui.locator('#dailyChart .daily-col[tabindex="0"]').focus()
+await ui.keyboard.press('Home')
+assert.equal(await ui.evaluate(()=>document.activeElement.dataset.day),'1')
+assert.match(await ui.textContent('#dailyLive'),/9月1日.*¥15\.00/)
+await ui.keyboard.press('ArrowRight')
+assert.equal(await ui.evaluate(()=>document.activeElement.dataset.day),'2')
+assert.match(await ui.textContent('#dailyLive'),/9月2日.*退款.*¥20\.00/)
+await ui.keyboard.press('ArrowRight')
+assert.equal(await ui.evaluate(()=>document.activeElement.dataset.day),'3')
+assert.match(await ui.textContent('#dailyLive'),/9月3日.*无支出/)
+await ui.keyboard.press('End')
+assert.equal(await ui.evaluate(()=>document.activeElement.dataset.day),'30')
+assert.match(await ui.textContent('#dailyLive'),/9月30日.*¥19\.00/)
+await cols.nth(0).click()
+assert.ok(await cols.nth(0).evaluate(e=>e.classList.contains('active')))
+
+// F05: keyboard focus preserved on category toggle, filter chip clear, theme switch, auto-refresh, and search input
+const xssCat='<img src=x onerror=alert(1)>'
+const catBtn=ui.locator('#bars .cat-item').filter({hasText:xssCat})
+await catBtn.focus()
+await ui.keyboard.press('Enter')
+assert.equal(await ui.evaluate(()=>document.activeElement.dataset.cat),xssCat)
+assert.equal(await ui.locator('#filterChips img').count(),0)
+assert.equal(await ui.textContent('#filterChips .filter-chip-label'),'分类：'+xssCat)
+// Theme switch & auto-refresh keep focus on category button
+await ui.evaluate(()=>{document.querySelector('#bars .cat-item[data-cat="'+document.querySelector('#bars .cat-item.active').dataset.cat+'"]').focus()})
+await ui.evaluate(rows=>window.updateLedger([...rows,{id:9,date:'2026-06-01',time:'08:00',category:'餐饮',merchant:'刷新项',type:'支出',cents:100,project:''}]),sampleRows)
+assert.equal(await ui.evaluate(()=>document.activeElement.dataset.cat),xssCat)
+// Clearing via filter chip returns focus to category button, not BODY
+await ui.locator('#filterChips .filter-chip').focus()
+await ui.keyboard.press('Enter')
+assert.equal(await ui.evaluate(()=>document.activeElement.dataset.cat),xssCat)
+assert.equal(await ui.locator('.row').count(),7)
+// Typing in #q never steals focus or cursor
+await ui.locator('#q').focus()
+await ui.keyboard.type('电影')
+const qState=await ui.evaluate(()=>({id:document.activeElement.id,pos:document.activeElement.selectionStart}))
+assert.equal(qState.id,'q');assert.equal(qState.pos,2)
+await ui.fill('#q','')
+
+// F10: month has 7 rows, selecting project from another month shows filtered empty state + working clear button
+await ui.check('#includeReimbursable')
+await ui.selectOption('#project','其他月项目')
+assert.equal(await ui.locator('.row').count(),0)
+assert.equal(await ui.textContent('.empty-title'),'没有找到匹配的账单')
+assert.match(await ui.textContent('.empty-desc'),/本月共有 7 笔账单.*其他月项目/)
+await ui.click('.empty-action')
+assert.equal(await ui.inputValue('#month'),'2026-09')
+assert.equal(await ui.isChecked('#includeReimbursable'),true)
+assert.equal(await ui.locator('.row').count(),7)
+// Truly empty month uses honest sync premise copy (no unconditional auto-sync promise)
+await ui.fill('#month','2026-01')
+assert.equal(await ui.textContent('.empty-title'),'本月还没有记账记录')
+assert.match(await ui.textContent('.empty-desc'),/配对/)
+assert.doesNotMatch(await ui.textContent('.empty-desc'),/发到记账聊天，账目会自动同步到这里/)
+
+// Responsive & 200% zoom overflow check (1440, 768, 390, 320, plus 640@2x)
+await ui.fill('#month','2026-09')
+for(const vp of [{width:1440,height:900},{width:768,height:900},{width:390,height:844},{width:320,height:568},{width:640,height:450}]){
+ await ui.setViewportSize(vp)
+ const overflow=await ui.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)
+ assert.ok(overflow<=1,`Horizontal overflow ${overflow}px at ${vp.width}x${vp.height}`)
+}
+console.log('F04 daily a11y + F05 keyboard focus + F10 empty states + responsive/zoom OK')
 }finally{await b.close()}
 })()

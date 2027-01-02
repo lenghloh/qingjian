@@ -66,6 +66,7 @@ final class EntrySheets {
   panel.action("取消",false,null);
   panel.button("应用",true).setOnClickListener(v->{
    String nt=noteInput.getText().toString().trim();
+   if(nt.length()>512){noteInput.setError("备注请缩短至 512 字以内");return;}
    if(nt.isEmpty()&&date[0]==null&&cat[0]==null&&project[0]==null&&role[0]==null){ui.say("没有要修改的内容");return;}
    ui.hideSoft();d.dismiss();
    ui.applyBatchEdit(nt,date[0],cat[0],income[0],project[0],role[0]);
@@ -153,7 +154,11 @@ final class EntrySheets {
   if(quickNotes!=null){ui.space(wrap,8);wrap.addView(quickNotes,ui.size(-1,-2));}
   Sheet panel=new Sheet(ui,"修改备注",Topics.display(e.category)+" · "+ui.money(e.cents),wrap);
   panel.action("清空",false,()->ui.m().saveNote(e,""));
-  panel.action("保存",true,()->ui.m().saveNote(e,input.value()));
+  panel.button("保存",true).setOnClickListener(v->{
+   String next=input.value();
+   if(next.length()>512){input.setError("备注请缩短至 512 字以内");return;}
+   panel.dialog.dismiss();ui.m().saveNote(e,next);
+  });
   panel.dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
   input.requestFocus();input.setSelection(input.length());panel.dialog.show();
  }
@@ -227,6 +232,8 @@ final class EntrySheets {
    try{
     JSONObject f=new JSONObject().put("note",nt).put("project",Topics.encode(event[0],role[0])).put("category",sel[0]).put("type",selType[0]).put("amount",a).put("date",ui.fmt("yyyy-MM-dd",day.getTime())).put("time",clock[0]);
     f.put("reimbursable","支出".equals(selType[0])&&claim.isChecked());
+    String issue=SyncFields.error(f,true);
+    if(!issue.isEmpty()){ui.say(issue);return;}
     ui.hideSoft();d.dismiss();ui.m().saveEdit(e,f);
    }catch(Exception ex){ui.say("文字太长或格式有误");}
   });d.show();

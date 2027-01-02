@@ -436,9 +436,23 @@ public final class TodayWidget extends AppWidgetProvider {
   }
  }
 
- static void bindClick(Context c,RemoteViews v){
+ static PendingIntent openIntent(Context c){
   Intent i=new Intent(c,Main.class).setAction(OPEN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
-  v.setOnClickPendingIntent(R.id.today_card,PendingIntent.getActivity(c,403,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));
+  return PendingIntent.getActivity(c,403,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+ }
+
+ static PendingIntent quickOutIntent(Context c){
+  Intent i=new Intent(c,Main.class).setAction(QuickWidget.OUT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+  return PendingIntent.getActivity(c,405,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+ }
+
+ static void bindClick(Context c,RemoteViews v){bindClick(c,v,false,false,false);}
+
+ static void bindClick(Context c,RemoteViews v,boolean empty,boolean hasSub,boolean subQuick){
+  PendingIntent open=openIntent(c),quick=quickOutIntent(c);
+  v.setOnClickPendingIntent(R.id.today_card,open);
+  v.setOnClickPendingIntent(R.id.today_empty,empty?quick:open);
+  if(hasSub)v.setOnClickPendingIntent(R.id.today_sub,subQuick?quick:open);
  }
 
  static int transparency(Context c,int widgetId){
@@ -483,7 +497,8 @@ public final class TodayWidget extends AppWidgetProvider {
   // 1) 单行细条模式（2×1 / 3×1 / 4×1 / 5×1，h < 96dp）
   if(h<96){
    RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.today_strip);
-   bindClick(c,v);WidgetTheme.TodayPalette pal=applyAppearance(v,c,widgetId,0);
+   boolean empty=s.txs.isEmpty();
+   bindClick(c,v,empty,false,false);WidgetTheme.TodayPalette pal=applyAppearance(v,c,widgetId,0);
    float padH=clamp(w*0.042f,10f,18f);
    float padV=clamp(h*0.10f,5f,10f);
    v.setViewPadding(R.id.today_inner,dpPx(c,padH),dpPx(c,padV),dpPx(c,padH),dpPx(c,padV));
@@ -523,11 +538,10 @@ public final class TodayWidget extends AppWidgetProvider {
     float rowTextDp=lerp(10.5f,12.5f,ht);
     float rowSumDp=lerp(10.8f,12.5f,ht);
     populateTxRows(c,v,s,maxTx,iconDp,dotOnly,rowTextDp,9.5f,rowSumDp,maxTx>1?1.5f:2f,w>=340,false,scale,pal);
-    boolean empty=s.txs.isEmpty();
     v.setViewVisibility(R.id.today_txs,empty?View.GONE:View.VISIBLE);
     v.setViewVisibility(R.id.today_empty,empty?View.VISIBLE:View.GONE);
     if(empty){
-     v.setTextViewText(R.id.today_empty,"今天还没有消费");
+     v.setTextViewText(R.id.today_empty,w>=250?"暂无消费，点此快速记一笔":"点此快速记一笔");
      v.setTextViewTextSize(R.id.today_empty,TypedValue.COMPLEX_UNIT_DIP,rowTextDp);
     }
    }
@@ -538,7 +552,8 @@ public final class TodayWidget extends AppWidgetProvider {
   //    ① 单行顶栏（今日支出 + 总金额）→ ② 带内嵌文字的比例条 → ③ 宽裕的今日明细（2×2 可显 3~4 笔，超出合并为「其他 N 笔」）
   if(w<200){
    RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.today_compact);
-   bindClick(c,v);WidgetTheme.TodayPalette pal=applyAppearance(v,c,widgetId,1);
+   boolean empty=s.txs.isEmpty();
+   bindClick(c,v,empty,false,false);WidgetTheme.TodayPalette pal=applyAppearance(v,c,widgetId,1);
    float wt=clamp((w-115f)/85f,0f,1f);
    float ht=clamp((h-110f)/120f,0f,1f);
    float padH=lerp(9f,12.5f,wt);
@@ -575,11 +590,10 @@ public final class TodayWidget extends AppWidgetProvider {
    int maxTx=Math.max(3,Math.min(7,(int)((h-usedH)/rowEst)));
    populateTxRows(c,v,s,maxTx,iconDp,dotOnly,txTextDp,9.5f,txSumDp,txPadV,false,false,scale,pal);
 
-   boolean empty=s.txs.isEmpty();
    v.setViewVisibility(R.id.today_txs,empty?View.GONE:View.VISIBLE);
    v.setViewVisibility(R.id.today_empty,empty?View.VISIBLE:View.GONE);
    if(empty){
-    v.setTextViewText(R.id.today_empty,"今天还没有消费");
+    v.setTextViewText(R.id.today_empty,"暂无消费，点此快速记一笔");
     v.setTextViewTextSize(R.id.today_empty,TypedValue.COMPLEX_UNIT_DIP,txTextDp);
    }
    return v;
@@ -589,7 +603,8 @@ public final class TodayWidget extends AppWidgetProvider {
   //    ① 单行顶栏（今日净支出 + 金额 + 日期/笔数胶囊）→ ② 全宽带字比例条 → ③ 4~5 行全宽清晰明细
   if(h<195){
    RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.today);
-   bindClick(c,v);WidgetTheme.TodayPalette pal=applyAppearance(v,c,widgetId,2);
+   boolean empty=s.txs.isEmpty();
+   bindClick(c,v,empty,false,false);WidgetTheme.TodayPalette pal=applyAppearance(v,c,widgetId,2);
    float wt=clamp((w-200f)/190f,0f,1f);
    float ht=clamp((h-100f)/95f,0f,1f);
    float t=(wt*0.55f+ht*0.45f);
@@ -641,7 +656,6 @@ public final class TodayWidget extends AppWidgetProvider {
    boolean showCatMeta=w>=345;
    populateTxRows(c,v,s,maxTx,iconDp,dotOnly,txTextDp,txMetaDp,txSumDp,txPadV,showTime,showCatMeta,scale,pal);
 
-   boolean empty=s.txs.isEmpty();
    v.setViewVisibility(R.id.today_txs,empty?View.GONE:View.VISIBLE);
    v.setViewVisibility(R.id.today_empty,empty?View.VISIBLE:View.GONE);
    if(empty){
@@ -654,7 +668,9 @@ public final class TodayWidget extends AppWidgetProvider {
   // 4) 3×3 / 4×3 / 5×3 / 4×4 / 5×4 大尺寸展开看板（w >= 200dp && h >= 195dp）
   //    ① 紧凑总览（今日净支出+金额同行，次行日期胶囊+副信息）+ 右侧环图 → ② 加厚全宽比例条 → ③ 5~9 行宽敞明细
   RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.today_expanded);
-  bindClick(c,v);WidgetTheme.TodayPalette pal=applyAppearance(v,c,widgetId,3);
+  boolean empty=s.txs.isEmpty();
+  boolean subQuick=s.income<=0&&s.order.isEmpty();
+  bindClick(c,v,empty,true,subQuick);WidgetTheme.TodayPalette pal=applyAppearance(v,c,widgetId,3);
   float wt=clamp((w-200f)/200f,0f,1f);
   float ht=clamp((h-195f)/145f,0f,1f);
   float t=(wt*0.55f+ht*0.45f);
@@ -726,7 +742,6 @@ public final class TodayWidget extends AppWidgetProvider {
   boolean showCatMeta=w>=315;
   populateTxRows(c,v,s,maxTx,iconDp,false,txTextDp,txMetaDp,txSumDp,txPadV,showTime,showCatMeta,scale,pal);
 
-  boolean empty=s.txs.isEmpty();
   v.setViewVisibility(R.id.today_txs,empty?View.GONE:View.VISIBLE);
   v.setViewVisibility(R.id.today_empty,empty?View.VISIBLE:View.GONE);
   if(empty){

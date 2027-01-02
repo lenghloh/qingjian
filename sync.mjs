@@ -31,8 +31,10 @@ if(!existsSync(tokenFile)||rotate)write(tokenFile,randomBytes(32).toString('hex'
 const token=read(tokenFile,'utf8')
 if(!pinned||rotate)write(config,JSON.stringify({hosts:ipList,cert,token}))
 if(process.argv.includes('--pair'))process.exit(0)
-function ledger(cmd,input){
- const out=JSON.parse(execFileSync(process.execPath,['ledger.mjs',cmd],{input:JSON.stringify(input),encoding:'utf8',timeout:10000,stdio:['pipe','pipe','pipe'],windowsHide:true}))
+function ledger(cmd,input,partial=false){
+ const args=['ledger.mjs',cmd]
+ if(partial)args.push('--sync-partial')
+ const out=JSON.parse(execFileSync(process.execPath,args,{input:JSON.stringify(input),encoding:'utf8',timeout:10000,stdio:['pipe','pipe','pipe'],windowsHide:true}))
  return Array.isArray(out)&&cmd!=='list'?out:[out]
 }
 const add=input=>ledger('add',input)
@@ -163,13 +165,20 @@ function serve(req,res){
  }
  const batch=JSON.parse(s)
  if(!Array.isArray(batch)||batch.length>30)throw Error()
- const input=batch.map(({ref,date,time,merchant,category,type,channel,amount,note,project,reimbursable,confirmDistinct})=>{
- if(typeof ref!=='string'||!/^[a-f0-9-]{36}$/.test(ref))throw Error()
- return {ref,date,time,merchant,category,reimbursable:reimbursable===true,type:type||'支出',channel,amount,note:typeof note==='string'?note:'手机记账',project:typeof project==='string'?project:'',confirmDistinct:confirmDistinct===true}
+ const input=batch.map(row=>{
+ const {ref,date,time,merchant,category,type,channel,amount,note='手机记账',project='',reimbursable,confirmDistinct}=row||{}
+ if(typeof ref!=='string'||!/^[a-f0-9-]{36}$/.test(ref))return {}
+ return {ref,date,time,merchant,category,reimbursable:reimbursable===true,type:type||'支出',channel,amount,note,project,confirmDistinct:confirmDistinct===true}
  })
  if(!input.length)return end(200,[])
- const result=add(input)
- end(200,result.map(r=>r.id&&(r.status==='add'||r.status==='已接收')?{r:'ok',id:r.id}:{r:'check'}))
+ // Keep the legacy 400 for a single malformed item. A mixed request returns
+ // exactly one result per input and never exposes any merchant or note.
+ const result=ledger('add',input,input.length>1)
+ end(200,result.map(({status,id})=>{
+  if(status==='已删除')return {r:'removed',id}
+  if(status==='字段无效')return {r:'invalid'}
+  return id&&(status==='add'||status==='已接收')?{r:'ok',id}:{r:'check'}
+ }))
  }catch{end(400,{})}
  })
 }

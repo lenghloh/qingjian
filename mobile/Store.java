@@ -13,6 +13,89 @@ class Store extends LocalStore{
   if(prefs.contains("pair")&&!prefs.getBoolean("devicePair",false))
    prefs.edit().remove("pair").remove("update").remove("pull").remove("msg").apply();
  }
+ // Side table only: no DB version bump or rewrites of the ledger. Old versions
+ // can still read the original entries. Only deletion conflicts need a copy.
+ @Override public void onOpen(SQLiteDatabase sql){
+  super.onOpen(sql);
+  if(!sql.isReadOnly())sql.execSQL("CREATE TABLE IF NOT EXISTS sync_issues(key TEXT PRIMARY KEY,reason TEXT NOT NULL,snapshot TEXT)");
+ }
+ int issueCount(){return count("SELECT count(*) FROM sync_issues");}
+ static void clearIssue(SQLiteDatabase sql,String key){
+  sql.execSQL("DELETE FROM sync_issues WHERE key=?",new Object[]{key});
+ }
+ static void invalid(SQLiteDatabase sql,String key,String reason){
+  sql.execSQL("INSERT OR REPLACE INTO sync_issues(key,reason) VALUES(?,?)",new Object[]{key,reason});
+ }
+ // A late error must not quarantine a more recent user edit.
+ void rejectLocal(String id,String sent,String reason)throws JSONException{
+  SQLiteDatabase sql=getWritableDatabase();sql.beginTransactionNonExclusive();
+  try{
+   JSONObject row=local(id);
+   if(row!=null){
+    row.remove(UPLOAD);
+    if(row.toString().equals(sent))invalid(sql,"L:"+id,reason);
+   }
+   sql.setTransactionSuccessful();
+  }finally{sql.endTransaction();}
+ }
+ void rejectEdit(Object[] row,String reason){
+  getWritableDatabase().execSQL("INSERT OR REPLACE INTO sync_issues(key,reason) SELECT '#'||pc,? FROM edits "+
+    "WHERE pc=? AND op=? AND fields=? AND stamp=? AND EXISTS(SELECT 1 FROM mirror WHERE id=edits.pc)",
+    new Object[]{reason,row[0],row[1],row[2],row[3]});
+ }
+ JSONObject issueRow(String key)throws JSONException{
+  try(Cursor c=getReadableDatabase().rawQuery("SELECT snapshot FROM sync_issues WHERE key=?",new String[]{key})){
+   if(!c.moveToFirst())return null;
+   if(key.startsWith("D:"))return new JSONObject(c.getString(0));
+   if(key.startsWith("L:"))return local(key.substring(2));
+   return mirrorRow(Long.parseLong(key.substring(1)));
+  }
+ }
+ private void keepConflict(SQLiteDatabase sql,long pc,JSONObject item)throws JSONException{
+  if(item==null)throw new JSONException("无法保留本地修改");
+  JSONObject copy=new JSONObject();
+  for(String field:new String[]{"date","time","merchant","category","type","channel","note","project","reimbursable","cents","amount"})
+   if(item.has(field))copy.put(field,item.get(field));
+  sql.execSQL("INSERT OR IGNORE INTO sync_issues VALUES(?,?,?)",new Object[]{"D:"+pc,"电脑已删除，手机还有未同步的修改",copy.toString()});
+ }
+ private void desktopRemoved(SQLiteDatabase sql,long pc)throws JSONException{
+  try(Cursor e=sql.rawQuery("SELECT op FROM edits WHERE pc=?",new String[]{""+pc})){
+   if(e.moveToFirst()&&"edit".equals(e.getString(0)))keepConflict(sql,pc,mirrorRow(pc));
+  }
+  clearIssue(sql,"#"+pc);
+  sql.execSQL("DELETE FROM mirror WHERE id=?",new Object[]{pc});
+  sql.execSQL("DELETE FROM edits WHERE pc=?",new Object[]{pc});
+ }
+ void removedAck(String id,long pc)throws JSONException{
+  SQLiteDatabase sql=getWritableDatabase();sql.beginTransactionNonExclusive();
+  try{
+   JSONObject row=local(id),changes=row==null?null:row.optJSONObject(UPLOAD);
+   if(changes!=null&&changes.length()>0)keepConflict(sql,pc,row);
+   desktopRemoved(sql,pc);
+   clearIssue(sql,"L:"+id);
+   sql.execSQL("DELETE FROM entries WHERE id=?",new Object[]{id});
+   sql.setTransactionSuccessful();
+  }finally{sql.endTransaction();}
+  TodayWidget.changed(ctx);
+ }
+ boolean resolveDeletion(String key,boolean restore)throws JSONException{
+  if(!key.startsWith("D:"))return false;
+  SQLiteDatabase sql=getWritableDatabase();sql.beginTransactionNonExclusive();
+  try{
+   JSONObject row=issueRow(key);
+   if(row==null)return false;
+   if(restore){
+    String id=UUID.randomUUID().toString();
+    row.put("ref",id);
+    insertLocal(id,row);
+    String why=SyncFields.error(row);
+    if(!why.isEmpty())invalid(sql,"L:"+id,why);
+   }
+   clearIssue(sql,key);
+   sql.setTransactionSuccessful();
+   return true;
+  }finally{sql.endTransaction();}
+ }
  @Override void includeReimbursable(boolean include){super.includeReimbursable(include);TodayWidget.changed(ctx);}
  boolean syncEnabled(){return prefs.contains("pair");}
  synchronized void pauseSync(){
@@ -66,7 +149,7 @@ class Store extends LocalStore{
    JSONArray a=page.getJSONArray("rows");
    for(int i=0;i<a.length();i++){
     JSONObject x=a.getJSONObject(i);long id=x.getLong("id");
-    if(x.optBoolean("removed")){db.execSQL("DELETE FROM mirror WHERE id=?",new Object[]{id});db.execSQL("DELETE FROM edits WHERE pc=?",new Object[]{id});}
+    if(x.optBoolean("removed"))desktopRemoved(db,id);
     else{
      boolean removing=false;
      try(Cursor e=db.rawQuery("SELECT op FROM edits WHERE pc=?",new String[]{""+id})){if(e.moveToFirst()&&"remove".equals(e.getString(0)))removing=true;}
@@ -127,6 +210,7 @@ class Store extends LocalStore{
     if(!"支出".equals(data.optString("type","支出")))data.remove("reimbursable");
     trackChanges(before,data);
     super.updateLocal(id,data);
+    clearIssue(db,"L:"+id);
    }
    db.setTransactionSuccessful();
   }catch(JSONException ex){throw new IllegalStateException(ex);}
@@ -143,6 +227,8 @@ class Store extends LocalStore{
     if(patch!=null){if(patch.length()>0)editMirror(pc,patch,false);}
     else if(!current.toString().equals(sent))editMirror(pc,current,false);
    }
+   PayReview.synced(db,id,pc);
+   clearIssue(db,"L:"+id);
    db.execSQL("DELETE FROM entries WHERE id=?",new Object[]{id});
    db.setTransactionSuccessful();
   }finally{db.endTransaction();}
@@ -170,6 +256,7 @@ class Store extends LocalStore{
    }
    if(merged.has("type")&&!"支出".equals(merged.optString("type")))merged.remove("reimbursable");
    db.execSQL("INSERT OR REPLACE INTO edits VALUES(?,?,?,?)",new Object[]{pc,remove?"remove":"edit",merged.toString(),System.currentTimeMillis()});
+   clearIssue(db,"#"+pc);
    if(remove)db.execSQL("DELETE FROM mirror WHERE id=?",new Object[]{pc});else applyFields(db,pc,merged);
    db.setTransactionSuccessful();
   }catch(JSONException ex){throw new IllegalStateException("修改内容格式错误",ex);}
@@ -185,6 +272,7 @@ class Store extends LocalStore{
     JSONObject cancel=new JSONObject().put("ref",row.getString("ref")).put("_withdraw",true);
     db.execSQL("UPDATE entries SET data=?,state='撤回中',day='' WHERE id=?",new Object[]{cancel.toString(),id});
    }else if(row!=null)super.deleteLocal(id);
+   clearIssue(db,"L:"+id);
    db.setTransactionSuccessful();
   }catch(JSONException ex){throw new IllegalStateException(ex);}
   finally{db.endTransaction();}
@@ -206,6 +294,8 @@ class Store extends LocalStore{
   if(old==null||old.getIntervalMillis()!=900000L){js.cancel(72);js.schedule(new JobInfo.Builder(72,new ComponentName(ctx,Sync.class)).setRequiredNetworkType(net).setPeriodic(900000L).setPersisted(true).build());}
  }
  boolean pending(){
-  return syncEnabled()&&count("SELECT EXISTS(SELECT 1 FROM entries WHERE "+LOCAL_ROWS+" OR state='撤回中') OR EXISTS(SELECT 1 FROM edits)")!=0;
+  return syncEnabled()&&count("SELECT EXISTS(SELECT 1 FROM entries WHERE ("+LOCAL_ROWS+" OR state='撤回中') "+
+    "AND NOT EXISTS(SELECT 1 FROM sync_issues WHERE key='L:'||entries.id)) OR "+
+    "EXISTS(SELECT 1 FROM edits WHERE NOT EXISTS(SELECT 1 FROM sync_issues WHERE key='#'||edits.pc))")!=0;
  }
 }

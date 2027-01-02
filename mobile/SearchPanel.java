@@ -16,6 +16,7 @@ final class SearchPanel {
   if(text.toLowerCase(Locale.ROOT).contains(key))return true;
   if(key.contains("·")&&Topics.display(e.category).toLowerCase(Locale.ROOT).contains(key))return true;
   String number=key.replace("¥","").replace("￥","").replace(",","");
+  if(!number.isEmpty()&&!Character.isDigit(number.charAt(0))&&number.charAt(0)!='.')return false;
   long fraction=e.cents%100;
   if(!number.isEmpty()&&(e.cents/100+"."+(fraction<10?"0":"")+fraction).contains(number))return true;
   String date=key.replace('年','-').replace('月','-').replace("日","").replace('/','-');

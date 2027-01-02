@@ -18,7 +18,7 @@ final class CategorySheets {
   Runnable change=()->{
    Set<String> hidden=new LinkedHashSet<>(ui.db.hidden(income));
    if(remove)hidden.add(name);else hidden.remove(name);
-   ui.db.prefs.edit().putStringSet(LocalStore.removedKey(income),hidden).apply();
+   ui.db.prefs.edit().putStringSet(LocalStore.removedKey(income),hidden).remove(LocalStore.aliasKey(name,income)).apply();
    after.run();
   };
   if(!remove){change.run();return;}
@@ -148,6 +148,7 @@ final class CategorySheets {
     else edit.remove(Topics.roleKey(name));
    }
    if(key[0].isEmpty())edit.remove("categoryIcon."+name);else edit.putString("categoryIcon."+name,key[0]);
+   LocalStore.categoryAlias(edit,current,name,incomeDefault,side[0]);
    edit.apply();dialog.dismiss();after.run();
   });
  }

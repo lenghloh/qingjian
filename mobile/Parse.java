@@ -15,9 +15,6 @@ final class Parse {
   Matcher who=Pattern.compile("(?:商户名称|商家名称|商户|商家|收款方|付款给|支付给|向)[：: ]*([^，。；,;¥￥|]{1,35}?)(?=已?支付|已?付款|消费|[，。；,;¥￥|]|$)").matcher(s);
   String name=who.find()?who.group(1).trim():"";
   if(name.matches(".*[0-9]{6,}.*"))name="";
-  String[][] rules={{"咖啡|奶茶|瑞幸|蜜雪|餐厅|面馆|外卖|肯德基|麦当劳","餐饮"},{"滴滴|地铁|公交|出行|铁路","交通"},{"超市|便利店|商场","购物"},{"药房|医院","医疗"},{"快递|顺丰","物流"},{"假发|妆造","Cosplay"}};
-  String cat="待分类";
-  for(String[] r:rules)if(name.matches(".*("+r[0]+").*")){cat=r[1];break;}
-  return new String[]{a,name,cat};
+  return PagePayParser.identify(new String[]{a,name,Journal.classify(name)},s);
  }
 }

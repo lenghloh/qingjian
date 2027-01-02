@@ -18,15 +18,16 @@ public class Main extends BookActivity{
   Runnable open=()->{
    hideSoft();tab=0;clearSubpages();clearSelection();
    filter=query="";flow="out";motionPage=false;limit=40;
-   addNoteText=addNotePath="";
-   if(TodayWidget.OPEN.equals(action)){month=Calendar.getInstance();tab=0;addStep=0;return;}
-   addProject=null;addRole="";addStep=1;addReimbursable=false;addType=QuickWidget.IN.equals(action)?"收入":"支出";
-   addAmount="0";addCat="";addDate=Calendar.getInstance();
+   resetDraftState();
+   if(TodayWidget.OPEN.equals(action)){month=Calendar.getInstance();tab=0;return;}
+   addStep=1;addType=QuickWidget.IN.equals(action)?"收入":"支出";
+   addDate=Calendar.getInstance();captureDraftBaseline();
   };
-  if(addStep==2&&(!"0".equals(addAmount)||!addNoteText.isEmpty())){
-   Sheet choice=Sheet.message(this,"当前账单还没保存","新建后将放弃正在编辑的内容。");
+  if(hasModifiedDraft()){
+   boolean toLedger=TodayWidget.OPEN.equals(action);
+   Sheet choice=Sheet.message(this,"当前账单还没保存",toLedger?"切换页面将放弃正在编辑的内容。":"新建后将放弃正在编辑的内容。");
    choice.action("继续编辑",false,null);
-   choice.action("放弃并新建",true,()->{open.run();draw();});
+   choice.action(toLedger?"放弃并查看":"放弃并新建",true,()->{open.run();draw();});
    choice.dialog.show();
   }else open.run();
  }
@@ -36,6 +37,7 @@ public class Main extends BookActivity{
  String syncStatus(){
   if(!db.syncEnabled())return db.prefs.contains("pausedPair")?"已暂停":"未配对";
   if(busy)return "连接中";
+  if(db.issueCount()>0)return "待核对";
   if(db.prefs.getBoolean("syncFailed",false))return "待同步";
   if(db.prefs.getLong("pull",0)==0||db.prefs.getString("pair","").contains("\"invite\""))return "待首次同步";
   if(db.pending())return "待同步";
@@ -188,7 +190,10 @@ public class Main extends BookActivity{
  };
  final SharedPreferences.OnSharedPreferenceChangeListener onChange=(prefs,name)->{
   if(db==null||!db.visible||isDestroyed())return;
-  if("reviewChanged".equals(name)&&tab==0&&addStep==0&&!selecting){draw();return;}
+  if("reviewChanged".equals(name)){
+   if(PayReview.openDialogs>0)return;
+   if(tab==0&&addStep==0&&!selecting){draw();return;}
+  }
   if(tab!=3)return;
   boolean sync="pull".equals(name)||"msg".equals(name)||"syncFailed".equals(name);
   boolean dashboard="ghLast".equals(name)||"ghReady".equals(name)||"ghStatus".equals(name)||"pageLive".equals(name)||"live".equals(name)||"reviewChanged".equals(name);
@@ -274,6 +279,7 @@ public class Main extends BookActivity{
    buttons.addView(pause,new LinearLayout.LayoutParams(0,dp(46),1));
   }
   card.addView(buttons);col.addView(card);
+  SyncIssues.section(this);
   if(!linked&&!paused)return;
   LinearLayout options=group("连接选项");
   View mesh=settingsRowBadge(options,"内置 Tailscale",db.prefs.getBoolean("tailscaleReady",false)?"已登录":"登录",false,v->{

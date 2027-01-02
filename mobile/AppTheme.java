@@ -129,6 +129,35 @@ final class AppTheme {
   return rippleColor;
  }
 
+ static double channelLuminance(int v){
+  double s=v/255.0;
+  return s<=0.03928?s/12.92:Math.pow((s+0.055)/1.055,2.4);
+ }
+
+ static double luminance(int color){
+  return 0.2126*channelLuminance((color>>16)&255)
+    +0.7152*channelLuminance((color>>8)&255)
+    +0.0722*channelLuminance(color&255);
+ }
+
+ static double contrast(int fg,int bg){
+  double l1=luminance(fg),l2=luminance(bg);
+  return (Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05);
+ }
+
+ static int tagBg(int catColor){
+  return Icons.blend(catColor,current.bg,0.84f);
+ }
+
+ static int tagText(int catColor,int bg){
+  int anchor=current.ink;
+  for(int step=16;step<=100;step+=2){
+   int candidate=Icons.blend(catColor,anchor,step/100f);
+   if(contrast(candidate,bg)>=4.7)return candidate;
+  }
+  return contrast(anchor,bg)>=4.5?anchor:0xff000000;
+ }
+
  static void set(Context c,String themeId){
   String clean=CYRENE.equals(themeId)?CYRENE:CASTORICE.equals(themeId)?CASTORICE:QINGJIAN;
   c.getSharedPreferences("book",0).edit().putString(PREF,clean).apply();

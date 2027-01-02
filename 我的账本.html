@@ -613,9 +613,20 @@ h2 {
   flex: 1;
   min-width: 0;
   height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
   display: flex;
   align-items: flex-end;
   position: relative;
+}
+
+.daily-col:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  z-index: 4;
 }
 
 .daily-col::after {
@@ -640,6 +651,17 @@ h2 {
   transition-timing-function: ease-out;
 }
 
+.daily-col:focus-visible::after,
+.daily-col.active::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.daily-col.active .daily-bar:not(.empty-day),
+.daily-col:focus-visible .daily-bar:not(.empty-day) {
+  opacity: 0.85;
+}
+
 @media (hover: hover) {
   .daily-col:hover::after {
     opacity: 1;
@@ -652,24 +674,54 @@ h2 {
 
 .daily-col:first-child::after,
 .daily-col:nth-child(2)::after,
-.daily-col:nth-child(3)::after {
+.daily-col:nth-child(3)::after,
+.daily-col:nth-child(4)::after,
+.daily-col:nth-child(5)::after {
   left: 0;
   transform: translateX(0) translateY(4px);
 }
 .daily-col:last-child::after,
 .daily-col:nth-last-child(2)::after,
-.daily-col:nth-last-child(3)::after {
+.daily-col:nth-last-child(3)::after,
+.daily-col:nth-last-child(4)::after,
+.daily-col:nth-last-child(5)::after {
   left: auto;
   right: 0;
   transform: translateX(0) translateY(4px);
+}
+.daily-col:first-child:focus-visible::after,
+.daily-col:nth-child(2):focus-visible::after,
+.daily-col:nth-child(3):focus-visible::after,
+.daily-col:nth-child(4):focus-visible::after,
+.daily-col:nth-child(5):focus-visible::after,
+.daily-col:last-child:focus-visible::after,
+.daily-col:nth-last-child(2):focus-visible::after,
+.daily-col:nth-last-child(3):focus-visible::after,
+.daily-col:nth-last-child(4):focus-visible::after,
+.daily-col:nth-last-child(5):focus-visible::after,
+.daily-col:first-child.active::after,
+.daily-col:nth-child(2).active::after,
+.daily-col:nth-child(3).active::after,
+.daily-col:nth-child(4).active::after,
+.daily-col:nth-child(5).active::after,
+.daily-col:last-child.active::after,
+.daily-col:nth-last-child(2).active::after,
+.daily-col:nth-last-child(3).active::after,
+.daily-col:nth-last-child(4).active::after,
+.daily-col:nth-last-child(5).active::after {
+  transform: translateX(0) translateY(0);
 }
 @media (hover: hover) {
   .daily-col:first-child:hover::after,
   .daily-col:nth-child(2):hover::after,
   .daily-col:nth-child(3):hover::after,
+  .daily-col:nth-child(4):hover::after,
+  .daily-col:nth-child(5):hover::after,
   .daily-col:last-child:hover::after,
   .daily-col:nth-last-child(2):hover::after,
-  .daily-col:nth-last-child(3):hover::after {
+  .daily-col:nth-last-child(3):hover::after,
+  .daily-col:nth-last-child(4):hover::after,
+  .daily-col:nth-last-child(5):hover::after {
     transform: translateX(0) translateY(0);
   }
 }
@@ -682,9 +734,13 @@ h2 {
   .daily-col:first-child::after,
   .daily-col:nth-child(2)::after,
   .daily-col:nth-child(3)::after,
+  .daily-col:nth-child(4)::after,
+  .daily-col:nth-child(5)::after,
   .daily-col:last-child::after,
   .daily-col:nth-last-child(2)::after,
-  .daily-col:nth-last-child(3)::after {
+  .daily-col:nth-last-child(3)::after,
+  .daily-col:nth-last-child(4)::after,
+  .daily-col:nth-last-child(5)::after {
     transform: none;
   }
 }
@@ -1426,8 +1482,9 @@ h2 {
           <h2>每日净支出</h2>
           <span class="peak-badge" id="peakBadge" hidden></span>
         </div>
-        <div class="daily-chart" id="dailyChart" role="img" aria-label="每日净支出柱状图"></div>
+        <div class="daily-chart" id="dailyChart" role="group" aria-label="每日净支出柱状图，可用左右方向键查看每日金额"></div>
         <div class="daily-ticks" id="dailyTicks" aria-hidden="true"></div>
+        <div id="dailyLive" class="sr-only" aria-live="polite"></div>
       </div>
 
       <div class="panel">
@@ -1501,10 +1558,10 @@ h2 {
 </dialog>
 <script>
 const $ = id => document.getElementById(id)
-const now = new Date()
+let now = new Date()
 const ym = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
-const todayYm = ym(now)
-const todayStr = todayYm + '-' + String(now.getDate()).padStart(2, '0')
+let todayYm = ym(now)
+let todayStr = todayYm + '-' + String(now.getDate()).padStart(2, '0')
 
 $('month').value = todayYm
 
@@ -1620,12 +1677,45 @@ function matchesProject(project, selected) {
 function filterRows(rows, query) {
   const q = query.trim().toLowerCase()
   return rows.filter(x => {
-    const isIn = ['收入', '退款', '收回'].includes(x.type)
-    if ((flow === 'in' && !isIn) || (flow === 'out' && isIn)) return false
+    if ((flow === 'in' && x.type !== '收入') || (flow === 'out' && x.type !== '支出')) return false
     if (catFilter && catBase(x.category) !== catFilter) return false
     return !q || [x.merchant, x.note, x.category, x.channel, x.type, x.date, x.project, '#' + x.id].join(' ').toLowerCase().includes(q)
   })
 }
+
+let activeDailyDay = 0
+let selectedDailyDay = 0
+
+function setDailySelection(dayNum, moveFocus, pinActive) {
+  const dailyChart = $('dailyChart')
+  const dailyLive = $('dailyLive')
+  const cols = dailyChart.children
+  const total = cols.length
+  if (!total) return
+  activeDailyDay = Math.max(1, Math.min(total, dayNum))
+  selectedDailyDay = pinActive ? activeDailyDay : 0
+  for (let j = 0; j < total; j++) {
+    const btn = cols[j]
+    const d = j + 1
+    const isTabStop = d === activeDailyDay
+    const isActive = d === selectedDailyDay
+    btn.tabIndex = isTabStop ? 0 : -1
+    btn.classList.toggle('active', isActive)
+    btn.setAttribute('aria-pressed', String(isActive))
+  }
+  const target = cols[activeDailyDay - 1]
+  if (target) {
+    dailyLive.textContent = target.getAttribute('aria-label') || ''
+    if (moveFocus) target.focus({ preventScroll: true })
+  }
+}
+
+document.addEventListener('click', e => {
+  const chart = $('dailyChart')
+  if (selectedDailyDay && chart && !chart.contains(e.target)) {
+    setDailySelection(activeDailyDay || 1, false, false)
+  }
+})
 
 function render() {
   const monthVal = $('month').value || todayYm
@@ -1633,11 +1723,25 @@ function render() {
   const includeReimbursable = $('includeReimbursable').checked
   const qVal = $('q').value.trim()
 
+  const dailyChart = $('dailyChart')
+  const bars = $('bars')
+  const chips = $('filterChips')
+  const activeEl = document.activeElement
+  let focusTarget = null
+  if (activeEl && bars.contains(activeEl) && activeEl.dataset.cat) {
+    focusTarget = { area: 'bar', cat: activeEl.dataset.cat }
+  } else if (activeEl && chips.contains(activeEl)) {
+    focusTarget = { area: 'chip', cat: activeEl.dataset.cat || catFilter }
+  } else if (activeEl && dailyChart.contains(activeEl) && activeEl.dataset.day) {
+    focusTarget = { area: 'daily', day: Number(activeEl.dataset.day) }
+  }
+
   $('todayBtn').hidden = monthVal === todayYm
   $('clearQ').hidden = !qVal
 
-  const a = data
-    .filter(x => x.date.startsWith(monthVal) && matchesProject(x.project, projectVal))
+  const monthRows = data.filter(x => x.date.startsWith(monthVal))
+  const a = monthRows
+    .filter(x => matchesProject(x.project, projectVal))
     .sort((x, y) => (y.date + (y.time || '')).localeCompare(x.date + (x.time || '')))
 
   let inc = 0, cost = 0, outCount = 0, inCount = 0
@@ -1647,9 +1751,8 @@ function render() {
   const daily = new Array(daysInMonth).fill(0)
 
   for (const x of a) {
-    const isIn = ['收入', '退款', '收回'].includes(x.type)
-    if (isIn) inCount++
-    else outCount++
+    if (x.type === '收入') inCount++
+    if (x.type === '支出') outCount++
     if (x.type === '收入') inc += x.cents
     if ((x.type === '支出' && (includeReimbursable || !x.reimbursable)) || x.type === '退款') {
       const v = x.cents * (x.type === '退款' ? -1 : 1)
@@ -1669,7 +1772,7 @@ function render() {
   const avg = cost > 0 ? Math.round(cost / elapsedDays) : 0
   $('heroSummary').textContent = a.length
     ? `${a.length} 笔交易 · 日均 ${money(avg)}`
-    : '本月暂无记录'
+    : (projectVal && monthRows.length ? `本月 ${monthRows.length} 笔 · 当前项目暂无` : '本月暂无记录')
 
   $('cntAll').textContent = a.length
   $('cntOut').textContent = outCount
@@ -1679,11 +1782,9 @@ function render() {
   const animateCharts = chartKey !== lastChartKey
   lastChartKey = chartKey
 
-  // Daily bar chart
-  const dailyChart = $('dailyChart')
+  // Daily bar chart (roving tabindex + keyboard arrows + tap tooltip)
   const dailyTicks = $('dailyTicks')
-  dailyChart.replaceChildren()
-  dailyTicks.replaceChildren()
+  const dailyLive = $('dailyLive')
   let peakVal = 0, peakDay = -1, maxAbs = 0
   for (let i = 0; i < daysInMonth; i++) {
     if (daily[i] > peakVal) { peakVal = daily[i]; peakDay = i + 1 }
@@ -1697,68 +1798,176 @@ function render() {
     peakBadge.hidden = true
   }
 
+  if (activeDailyDay < 1 || activeDailyDay > daysInMonth) activeDailyDay = peakDay > 0 ? peakDay : 1
+  if (selectedDailyDay > daysInMonth) selectedDailyDay = 0
+
+  const existingCols = [...dailyChart.children]
+  const reuseDaily = existingCols.length === daysInMonth && existingCols[0]?.tagName === 'BUTTON'
+  if (!reuseDaily) dailyChart.replaceChildren()
   for (let i = 0; i < daysInMonth; i++) {
-    const col = el(dailyChart, 'div', '', 'daily-col')
+    const day = i + 1
     const val = daily[i]
-    const tip = val !== 0 ? `${monthNum}月${i + 1}日 ${money(val)}` : `${monthNum}月${i + 1}日 无支出`
-    col.dataset.tip = tip
-    const bar = el(col, 'div', '', 'daily-bar' + (val === 0 ? ' empty-day' : val < 0 ? ' refund' : (i + 1 === peakDay ? ' peak' : '')) + (animateCharts && val !== 0 ? ' animate-rise' : ''))
-    if (val !== 0) {
-      const pct = Math.max(10, Math.round(Math.abs(val) / (maxAbs || 1) * 100))
-      bar.style.height = pct + '%'
+    const tip = val > 0 ? `${monthNum}月${day}日 ${money(val)}` : val < 0 ? `${monthNum}月${day}日 退款 ${money(Math.abs(val))}` : `${monthNum}月${day}日 无支出`
+    const aria = val > 0 ? `${monthNum}月${day}日，净支出 ${money(val)}` : val < 0 ? `${monthNum}月${day}日，净退款 ${money(Math.abs(val))}` : `${monthNum}月${day}日，无支出`
+    let col, bar
+    if (reuseDaily) {
+      col = existingCols[i]
+      bar = col.firstElementChild
+    } else {
+      col = el(dailyChart, 'button', '', 'daily-col')
+      col.type = 'button'
+      bar = el(col, 'div', '', 'daily-bar')
+      col.onclick = () => {
+        const nextPin = selectedDailyDay !== day
+        setDailySelection(day, false, nextPin)
+      }
+      col.onkeydown = e => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          setDailySelection(day + 1, true, true)
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+          e.preventDefault()
+          setDailySelection(day - 1, true, true)
+        } else if (e.key === 'Home') {
+          e.preventDefault()
+          setDailySelection(1, true, true)
+        } else if (e.key === 'End') {
+          e.preventDefault()
+          setDailySelection(dailyChart.children.length, true, true)
+        } else if (e.key === 'Escape') {
+          setDailySelection(day, false, false)
+        }
+      }
+      col.onfocus = () => {
+        activeDailyDay = day
+        for (let j = 0; j < dailyChart.children.length; j++) {
+          dailyChart.children[j].tabIndex = j + 1 === day ? 0 : -1
+        }
+        dailyLive.textContent = col.getAttribute('aria-label') || ''
+      }
     }
+    col.dataset.day = String(day)
+    col.dataset.tip = tip
+    col.setAttribute('aria-label', aria)
+    col.tabIndex = day === activeDailyDay ? 0 : -1
+    col.classList.toggle('active', day === selectedDailyDay)
+    col.setAttribute('aria-pressed', String(day === selectedDailyDay))
+    bar.className = 'daily-bar' + (val === 0 ? ' empty-day' : val < 0 ? ' refund' : (day === peakDay ? ' peak' : '')) + (animateCharts && val !== 0 ? ' animate-rise' : '')
+    bar.style.height = val !== 0 ? Math.max(10, Math.round(Math.abs(val) / (maxAbs || 1) * 100)) + '%' : ''
   }
+  dailyTicks.replaceChildren()
   for (const t of [1, 8, 15, 22, daysInMonth]) {
     el(dailyTicks, 'span', `${t}日`)
   }
 
-  // Category distribution bars
-  const bars = $('bars')
-  bars.replaceChildren()
+  // Category distribution bars (reuse buttons in place to keep keyboard focus)
   if (catFilter && !groups.has(catFilter)) catFilter = ''
   if (!groups.size) {
-    el(bars, 'p', '本月还没有支出记录。', 'hint-note')
+    bars.replaceChildren()
+    el(bars, 'p', projectVal && monthRows.length ? '当前项目在本月没有支出记录。' : '本月还没有支出记录。', 'hint-note')
     $('catHint').textContent = ''
   } else {
     $('catHint').textContent = catFilter ? '已筛选分类' : '点分类筛选'
     const totalPos = [...groups.values()].reduce((acc, v) => acc + Math.max(v, 0), 0)
-    for (const [k, v] of [...groups].sort((x, y) => y[1] - x[1])) {
-      const color = catColor(k)
-      const btn = el(bars, 'button', '', 'cat-item' + (catFilter === k ? ' active' : ''))
-      btn.type = 'button'
-      btn.setAttribute('aria-pressed', catFilter === k ? 'true' : 'false')
-      btn.onclick = () => { catFilter = catFilter === k ? '' : k; render() }
-
-      const line = el(btn, 'div', '', 'cat-line')
-      const left = el(line, 'div', '', 'cat-left')
-      const dot = el(left, 'span', '', 'cat-dot')
-      dot.style.backgroundColor = color
-      el(left, 'span', k, 'cat-name')
-
-      const right = el(line, 'div', '', 'cat-right')
-      const pctText = v > 0 && totalPos > 0 ? (100 * v / totalPos).toFixed(1) + '%' : '退回'
-      el(right, 'span', pctText, 'cat-pct')
-      el(right, 'span', money(v), 'cat-val')
-
-      const track = el(btn, 'div', '', 'bar-track')
-      const fill = el(track, 'div', '', 'bar-fill' + (animateCharts ? ' animate-grow' : ''))
-      fill.style.width = (totalPos > 0 ? Math.max(0, 100 * v / totalPos) : 0) + '%'
-      fill.style.backgroundColor = color
+    const sorted = [...groups].sort((x, y) => y[1] - x[1])
+    const existing = new Map()
+    for (const child of [...bars.children]) {
+      if (child.classList.contains('cat-item') && child.dataset.cat) existing.set(child.dataset.cat, child)
+      else child.remove()
     }
+    const keepKeys = new Set(sorted.map(([k]) => k))
+    for (const [oldKey, node] of existing) {
+      if (!keepKeys.has(oldKey)) { node.remove(); existing.delete(oldKey) }
+    }
+    sorted.forEach(([k, v], idx) => {
+      const color = catColor(k)
+      const pctText = v > 0 && totalPos > 0 ? (100 * v / totalPos).toFixed(1) + '%' : '退回'
+      const widthPct = (totalPos > 0 ? Math.max(0, 100 * v / totalPos) : 0) + '%'
+      let btn = existing.get(k)
+      if (!btn) {
+        btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'cat-item'
+        btn.dataset.cat = k
+        btn.onclick = () => { catFilter = catFilter === k ? '' : k; render() }
+
+        const line = el(btn, 'div', '', 'cat-line')
+        const left = el(line, 'div', '', 'cat-left')
+        el(left, 'span', '', 'cat-dot')
+        el(left, 'span', '', 'cat-name')
+
+        const right = el(line, 'div', '', 'cat-right')
+        el(right, 'span', '', 'cat-pct')
+        el(right, 'span', '', 'cat-val')
+
+        const track = el(btn, 'div', '', 'bar-track')
+        el(track, 'div', '', 'bar-fill')
+      }
+      btn.classList.toggle('active', catFilter === k)
+      btn.setAttribute('aria-pressed', catFilter === k ? 'true' : 'false')
+      btn.querySelector('.cat-dot').style.backgroundColor = color
+      btn.querySelector('.cat-name').textContent = k
+      btn.querySelector('.cat-pct').textContent = pctText
+      btn.querySelector('.cat-val').textContent = money(v)
+      const fill = btn.querySelector('.bar-fill')
+      fill.className = 'bar-fill' + (animateCharts ? ' animate-grow' : '')
+      fill.style.width = widthPct
+      fill.style.backgroundColor = color
+      const currentAtIdx = bars.children[idx]
+      if (currentAtIdx !== btn) bars.insertBefore(btn, currentAtIdx || null)
+    })
   }
 
-  // Active filter chip bar
-  const chips = $('filterChips')
-  chips.replaceChildren()
+  // Active filter chip bar (safe textContent, preserve/restore focus)
   if (catFilter) {
     chips.hidden = false
-    const chip = el(chips, 'button', '', 'filter-chip')
-    chip.type = 'button'
-    chip.innerHTML = `<span>分类：${catFilter}</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>`
+    let chip = chips.querySelector('.filter-chip')
+    if (!chip) {
+      chip = el(chips, 'button', '', 'filter-chip')
+      chip.type = 'button'
+      el(chip, 'span', '', 'filter-chip-label')
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('width', '14')
+      svg.setAttribute('height', '14')
+      svg.setAttribute('viewBox', '0 0 24 24')
+      svg.setAttribute('fill', 'none')
+      svg.setAttribute('stroke', 'currentColor')
+      svg.setAttribute('stroke-width', '2.2')
+      svg.setAttribute('stroke-linecap', 'round')
+      svg.setAttribute('aria-hidden', 'true')
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      path.setAttribute('d', 'M18 6L6 18M6 6l12 12')
+      svg.append(path)
+      chip.append(svg)
+    }
+    chip.dataset.cat = catFilter
+    chip.querySelector('.filter-chip-label').textContent = `分类：${catFilter}`
     chip.setAttribute('aria-label', `清除分类筛选 ${catFilter}`)
-    chip.onclick = () => { catFilter = ''; render() }
+    chip.onclick = () => {
+      const cleared = catFilter
+      catFilter = ''
+      render()
+      const trigger = [...bars.querySelectorAll('.cat-item')].find(b => b.dataset.cat === cleared)
+      ;(trigger || $('q')).focus({ preventScroll: true })
+    }
   } else {
+    chips.replaceChildren()
     chips.hidden = true
+  }
+
+  // Restore focus only when it originally resided in a redrawn chart/filter area
+  if (focusTarget && (!document.activeElement || document.activeElement === document.body || !document.contains(document.activeElement))) {
+    if (focusTarget.area === 'bar') {
+      const match = [...bars.querySelectorAll('.cat-item')].find(b => b.dataset.cat === focusTarget.cat)
+      ;(match || bars.querySelector('.cat-item') || $('q')).focus({ preventScroll: true })
+    } else if (focusTarget.area === 'chip') {
+      const chip = chips.querySelector('.filter-chip')
+      const trigger = [...bars.querySelectorAll('.cat-item')].find(b => b.dataset.cat === focusTarget.cat)
+      ;(chip || trigger || $('q')).focus({ preventScroll: true })
+    } else if (focusTarget.area === 'daily') {
+      const target = dailyChart.children[Math.max(0, Math.min(daysInMonth - 1, focusTarget.day - 1))]
+      if (target) target.focus({ preventScroll: true })
+    }
   }
 
   // Filter rows
@@ -1773,11 +1982,20 @@ function render() {
     const ic = el(box, 'div', '', 'empty-icon')
     ic.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3.5"/><path d="M8.5 9h7M8.5 13h5"/></svg>'
     const hasFilter = !!(qVal || catFilter || flow !== 'all' || projectVal)
-    el(box, 'p', a.length ? '没有找到匹配的账单' : '本月还没有记账记录', 'empty-title')
-    el(box, 'p', a.length
-      ? (qVal ? `没有匹配“${qVal}”的明细，可以换个关键词或清除筛选。` : '当前筛选条件下没有明细。')
-      : '在手机端青简记一笔，或将支付截图发到记账聊天，账目会自动同步到这里。', 'empty-desc')
-    if (hasFilter && a.length) {
+    if (monthRows.length > 0 && hasFilter) {
+      const activeConds = []
+      if (projectVal) activeConds.push(`项目「${projectVal}」`)
+      if (catFilter) activeConds.push(`分类「${catFilter}」`)
+      if (flow === 'out') activeConds.push('仅支出')
+      else if (flow === 'in') activeConds.push('仅收入')
+      if (qVal) activeConds.push(`关键词“${qVal}”`)
+      el(box, 'p', '没有找到匹配的账单', 'empty-title')
+      el(box, 'p', `本月共有 ${monthRows.length} 笔账单，当前筛选（${activeConds.join('、')}）下没有明细，可调整条件或清除筛选。`, 'empty-desc')
+    } else {
+      el(box, 'p', '本月还没有记账记录', 'empty-title')
+      el(box, 'p', '本页读取本机本地账本。如已在本机启动同步服务并完成手机配对，手机记账后会自动同步到这里；未配对时可先按说明配对，或直接在电脑端记账导入。', 'empty-desc')
+    }
+    if (hasFilter) {
       const reset = el(box, 'button', '清除全部筛选', 'empty-action')
       reset.type = 'button'
       reset.onclick = () => {
@@ -1787,6 +2005,7 @@ function render() {
         catFilter = ''
         updateSegmentedUI()
         render()
+        $('q').focus({ preventScroll: true })
       }
     }
     return
@@ -1851,11 +2070,33 @@ function render() {
   }
 }
 
+// Advance the local calendar even when the ledger has not changed.
+function advanceDay() {
+  const next = new Date()
+  const key = ym(next) + '-' + String(next.getDate()).padStart(2, '0')
+  if (key === todayStr) return false
+  const follow = !$('month').value || $('month').value === todayYm
+  now = next
+  todayStr = key
+  todayYm = ym(now)
+  if (follow) $('month').value = todayYm
+  return true
+}
+function updateCalendar() {
+  if (!advanceDay()) return
+  render()
+  if (rangeDialog.open) chooseRange(rangeMode)
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) updateCalendar()
+})
+window.addEventListener('pageshow', updateCalendar)
 window.updateLedger = a => {
   $('liveDot').classList.remove('error')
   $('state').textContent = '本地账本已连接 · 每 5 秒自动刷新 · 改账或撤销请使用明细里的 #编号'
   const key = JSON.stringify(a)
-  if (key === last) return
+  const newDay = advanceDay()
+  if (key === last && !newDay) return
   last = key
   data = a
   const p = $('project'), v = p.value
@@ -1863,11 +2104,12 @@ window.updateLedger = a => {
   for (const k of projectOptions(a)) p.add(new Option(k, k))
   p.value = v
   if (p.selectedIndex < 0) p.selectedIndex = 0
-  if (rangeDialog.open) previewExport()
   render()
+  if (rangeDialog.open) chooseRange(rangeMode)
 }
 
 function refresh() {
+  updateCalendar()
   const s = document.createElement('script')
   s.src = '账目.js?t=' + Date.now()
   s.onload = () => s.remove()
@@ -1905,7 +2147,7 @@ $('includeReimbursable').addEventListener('change', e => {
 for (const id of ['month', 'project', 'q']) $(id).addEventListener('input', render)
 
 $('clearQ').onclick = () => { $('q').value = ''; $('q').focus(); render() }
-$('todayBtn').onclick = () => { $('month').value = todayYm; render() }
+$('todayBtn').onclick = () => { updateCalendar(); $('month').value = todayYm; render() }
 
 for (const id of ['prev', 'next']) {
   $(id).onclick = () => {
@@ -1925,6 +2167,7 @@ document.querySelectorAll('.seg-btn').forEach(btn => {
   }
 })
 
+let rangeMode = 'month'
 const rangeDialog = $('exportRange')
 const from = $('exportFrom'), to = $('exportTo')
 function exportRows() {
@@ -1941,6 +2184,7 @@ function previewExport() {
   $('downloadCsv').disabled = !count
 }
 function chooseRange(mode) {
+  rangeMode = mode
   const [year, month] = ($('month').value || todayYm).split('-').map(Number)
   let first = '', lastDay = ''
   if (mode === 'all') for (const {date} of data) {
@@ -1960,7 +2204,7 @@ function chooseRange(mode) {
 }
 for (const button of $('ranges').children) button.onclick = () => chooseRange(button.dataset.range)
 from.oninput = to.oninput = () => chooseRange('custom')
-$('exportBtn').onclick = () => { chooseRange('month'); rangeDialog.showModal() }
+$('exportBtn').onclick = () => { updateCalendar(); chooseRange('month'); rangeDialog.showModal() }
 $('closeExport').onclick = () => rangeDialog.close()
 $('downloadCsv').onclick = () => {
   const rows = exportRows().sort((x,y) => (y.date + (y.time || '')).localeCompare(x.date + (x.time || '')))

@@ -171,7 +171,7 @@ final class Journal {
     Item x=new Item();x.date=day;if(!tm.isEmpty())x.time=tm;
     x.amount=num;
     x.kind=title.contains("退款")?"退款":title.matches(".*("+INCOME_KEYS+").*")||"+".equals(m.group(1))?"收入":title.contains("转账")?"转账":title.contains("还款")?"还款":"支出";
-    x.title=title.length()>80?title.substring(0,80):title;
+    x.title=title;
     x.cat=classify(title);if(x.kind.equals("收入")&&x.cat.equals("待分类"))x.cat="收入";if(x.kind.equals("退款")&&x.cat.equals("待分类"))x.cat="退款";
     if(!image||title.matches(".*(定金|订金|尾款|押金|午饭|晚饭|早饭).*"))x.memo=x.title;
     x.warning=title.isEmpty()||image&&!knownDay;
@@ -181,13 +181,13 @@ final class Journal {
    }
    if(added==0&&prev==0&&!s.matches(".*(微信支付|支付宝|支付方式|交易状态|银行卡|支付时间|交易时间|服务通知|交易详情|账单详情|付款方式).*")){
     String fragment=clean(s);
-    if(!fragment.isEmpty()&&fragment.length()<80)pending=fragment;
+    if(!fragment.isEmpty())pending=fragment;
    }
   }
   if(image&&out.size()==1){
    Item x=out.get(0);
    if(knownDay)x.date=day;if(x.time.isEmpty()&&!tm.isEmpty())x.time=tm;
-   Matcher business=Pattern.compile("(?:商户名称|商家名称|商家全称|商户|商家|收款方|交易对象)[:：\\s]*([^\\n\\r]{1,48})").matcher(norm);
+   Matcher business=Pattern.compile("(?:商户名称|商家名称|商家全称|商户|商家|收款方|交易对象)[:：\\s]*([^\\n\\r]+)").matcher(norm);
    if(business.find()){String name=business.group(1).trim();if(!name.isEmpty()){x.title=name;x.cat=classify(x.title);}}
    x.warning=!knownDay||x.title.equals("未标明商户");
   }

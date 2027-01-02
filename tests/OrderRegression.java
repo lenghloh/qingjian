@@ -2149,4 +2149,1052 @@ public class OrderRegression {
    }
   }finally{ReleaseUpdates.active.set(null);ReleaseUpdates.refreshCards();AppTheme.set(s,AppTheme.QINGJIAN);frames(100);}
  }
+
+ @Test public void manualRefundAndSevenFlows()throws Exception{
+  s.addStep=1;s.addType="支出";s.draw();frames(160);
+  tap(text(s.col,"收入"));tap((View)text(s.col,"退款").getParent());
+  s.addAmount="20";tap(text(s.page,"记下这笔"));frames(100);
+  s.flow="all";assertEquals("退款",s.load().list.get(0).kind);
+  String today=s.fmt("yyyy-MM-dd",s.month.getTime());
+  int i=0;
+  for(String type:new String[]{"支出","收入","转账","收回","还款","垫付"}){
+   sample("row"+i,today,type,"示例",i==0?10000:i==1?5000:3000,"12:00");i++;
+  }
+  Screen.Report r=s.load();assertEquals(7,r.count);assertEquals(10000,r.gross);
+  assertEquals(8000,r.cost);assertEquals(2000,r.refund);assertEquals(5000,r.earn);assertEquals(-3000,r.earn-r.cost);
+  for(String side:new String[]{"out","in"}){
+   s.flow=side;assertEquals(1,s.load().hits);s.selected.clear();s.selectAllMatching();assertEquals(1,s.selected.size());
+  }
+  assertEquals("退款",Screen.typeFor("退款/订阅",true,"收入"));
+  s.home(Screen.CALENDAR);assertEquals(8000,s.load().cost);
+  s.home(1);assertEquals(10000,s.load().gross);assertEquals(8000,s.load().cost);
+ }
+ @Test public void olderDirectMetadataRequiresBoundedCheck()throws Exception{
+  String hash=String.format(java.util.Locale.US,"%064d",1);
+  int[] calls={0};
+  ReleaseUpdates.Source src=new ReleaseUpdates.Source(){
+   @Override String request(String u,java.io.File out)throws java.io.IOException{
+    calls[0]++;
+    if(u.startsWith(ReleaseUpdates.API))throw new ReleaseUpdates.Status(403);
+    if(u.startsWith(ReleaseUpdates.DIRECT))return "{\"name\":\"1.3.51\",\"size\":2,\"sha256\":\""+hash+"\"}";
+    if(u.equals(ReleaseUpdates.WEB+"latest"))return "1.3.52";
+    return hash+"  Qingjian.apk\n";
+   }
+  };
+  JSONObject info=src.latest("1.3.51");assertEquals("1.3.52",info.getString("name"));
+  assertEquals(4,calls[0]);assertEquals(hash,info.getString("sha256"));
+ }
+ @Test public void staleMetadataTimeoutNotUpToDate()throws Exception{
+  String hash=String.format(java.util.Locale.US,"%064d",1);
+  ReleaseUpdates.Source src=new ReleaseUpdates.Source(){
+   @Override String request(String u,java.io.File out)throws java.io.IOException{
+    if(u.startsWith(ReleaseUpdates.API))throw new ReleaseUpdates.Status(429);
+    if(u.startsWith(ReleaseUpdates.DIRECT))return "{\"name\":\"1.3.50\",\"size\":2,\"sha256\":\""+hash+"\"}";
+    throw new java.net.SocketTimeoutException();
+   }
+  };
+  try{src.latest("1.3.51");fail();}catch(ReleaseUpdates.Problem e){assertTrue(e.getMessage(),e.getMessage().contains("暂未"));}
+ }
+ @Test public void staleMetadataRejectsCorruptChecksum()throws Exception{
+  String hash=String.format(java.util.Locale.US,"%064d",1);
+  ReleaseUpdates.Source src=new ReleaseUpdates.Source(){
+   @Override String request(String u,java.io.File out)throws java.io.IOException{
+    if(u.startsWith(ReleaseUpdates.API))throw new ReleaseUpdates.Status(403);
+    if(u.startsWith(ReleaseUpdates.DIRECT))return "{\"name\":\"1.3.51\",\"size\":2,\"sha256\":\""+hash+"\"}";
+    return u.endsWith("latest")?"1.3.52":"not a digest";
+   }
+  };
+  try{src.latest("1.3.51");fail();}catch(ReleaseUpdates.Problem e){assertTrue(e.getMessage().contains("校验"));}
+ }
+
+ @Test public void snapshotSurvivesSynchronousAck()throws Exception{
+  String day="2024-02-29";s.month=s.calendarFor(day);s.home(0);
+  sample("mirror",day,"支出","餐饮",1500,"10:10");
+  sample("migrate",day,"支出","餐饮",2000,"10:11");
+  JSONObject before=s.db.local("migrate");
+  java.util.List<Screen.Entry> seen=new java.util.ArrayList<>();
+  LedgerRows.visit(s.db,new String[]{day,day},e->{
+   seen.add(e);
+   if(seen.size()==1)try{s.db.confirmLocal("migrate",102,before,before.toString());}catch(Exception failure){throw new AssertionError(failure);}
+  });
+  assertEquals(2,seen.size());assertEquals(3500,seen.get(0).cents+seen.get(1).cents);
+  s.query="餐饮";s.allTime=true;
+  assertEquals(3500,s.load().gross);assertEquals(2,s.load().hits);
+  s.selectAllMatching();assertEquals(2,s.selected.size());assertTrue(s.selected.contains("#102"));
+  assertEquals(2,s.categoryIds("餐饮",true).size());
+ }
+ @Test public void updateRetryOnceOnly()throws Exception{
+  Store d=s.db;d.prefs.edit().putBoolean("publicUpdatesV1",true).putBoolean("ghAuto",true).apply();
+  android.app.job.JobScheduler js=s.getSystemService(android.app.job.JobScheduler.class);
+  ReleaseUpdates.followUp(d,true,false);
+  android.app.job.JobInfo retry=js.getPendingJob(ReleaseUpdates.RETRY_JOB);
+  assertNotNull(retry);assertEquals(ReleaseUpdates.RETRY,retry.getMinLatencyMillis());
+  js.cancel(ReleaseUpdates.RETRY_JOB);ReleaseUpdates.followUp(d,true,true);
+  assertNull(js.getPendingJob(ReleaseUpdates.RETRY_JOB));
+  ReleaseUpdates.followUp(d,true,false);d.prefs.edit().putBoolean("ghAuto",false).apply();ReleaseUpdates.schedule(d);
+  assertNull(js.getPendingJob(ReleaseUpdates.RETRY_JOB));
+  assertTrue(ReleaseUpdates.failure("下载",new ReleaseUpdates.Status(404),"备用直连").contains("备用直连"));
+ }
+ @Test public void oversizeDraftIsNotLost()throws Exception{
+  String longNote=String.join("",java.util.Collections.nCopies(513,"字"));
+  s.addStep=2;s.addCat="餐饮";s.addAmount="10";s.addNoteText=longNote;
+  s.saveQuick("支出","餐饮","10",longNote,s.addDate);
+  assertEquals(2,s.addStep);assertEquals(longNote,s.addNoteText);assertEquals(0,s.load().count);
+  s.saveQuick("支出","餐饮","10",longNote.substring(1),s.addDate);
+  assertEquals(1,s.load().count);
+ }
+
+ @Test public void largeQueryIgnoresStaleResult()throws Exception{
+  String date=s.fmt("yyyy-MM-dd",s.month.getTime());
+  android.database.sqlite.SQLiteDatabase sql=s.db.getWritableDatabase();
+  sql.beginTransaction();
+  try{
+   for(int n=0;n<600;n++)sample("demo"+n,date,"支出",n<350?"餐饮":"交通",2500,"11:24");
+   sql.setTransactionSuccessful();
+  }finally{sql.endTransaction();}
+  java.util.concurrent.CountDownLatch start=new java.util.concurrent.CountDownLatch(1);
+  Screen.REPORTS.execute(()->{try{start.await(10,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException ignored){}});
+  try{
+   s.query="餐饮";s.allTime=true;s.flow="all";s.draw();
+   assertNotNull(s.pendingReport);
+   s.query="交通";s.draw();assertNotNull(s.pendingReport);
+  }finally{start.countDown();}
+  Screen.REPORTS.submit(()->{}).get(10,java.util.concurrent.TimeUnit.SECONDS);
+  frames(160);
+  assertNull(s.pendingReport);
+  assertNotNull(text(s.col,"全部时间 · 命中 250 笔"));
+  assertNull(text(s.col,"全部时间 · 命中 350 笔"));
+  assertEquals(625000,s.load().gross);
+  s.query="";s.home(1);s.home(3);
+  Screen.REPORTS.submit(()->{}).get(10,java.util.concurrent.TimeUnit.SECONDS);
+  frames(160);assertEquals(3,s.tab);assertNotNull(text(s.col,"软件更新"));
+ }
+
+ @Test public void pay52MoneyEvidence(){
+  for(boolean ocr:new boolean[]{false,true}){
+   String[][] samples={
+    {"12.00","支付成功","1234","¥12.00","商户名称：面馆"},
+    {"15.00","交易成功","取餐号","856","订单尾号","7741","￥","15.00"},
+    {"19","付款完成","实付","¥","19","原价","¥25","余额","¥999","积分","888","优惠","6元"},
+    {"9.00","付款成功","原价 ￥39.00","支付金额：9.00元","赚取积分 10"},
+    {"","支付成功","1234","商户名称：面馆"},
+    {"","支付成功","订单编号","250001","尾号 1234"},
+    {"","支付完成","取餐号","666","积分","¥99"}
+   };
+   for(String[] row:samples){
+    java.util.List<String> lines=java.util.Arrays.asList(row).subList(1,row.length);
+    if(ocr)lines=java.util.Arrays.asList(String.join("\n",lines).split("\\r?\\n"));
+    String[] result=PagePayParser.parse("微信支付",lines);
+    assertNotNull(lines.toString(),result);assertEquals(lines.toString(),row[0],result[0]);
+   }
+  }
+  assertNull(PagePayParser.parse("微信支付",java.util.Arrays.asList("支付成功","¥11","¥12")));
+  assertNull(PagePayParser.parse("微信支付",java.util.Arrays.asList("支付成功","实付 11元","付款金额 ￥12")));
+ }
+ @Test public void pay52SameClassifier()throws Exception{
+  Store d=s.db;long now=System.currentTimeMillis();
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean("active",true).apply();
+  int i=0;
+  for(String[] example:new String[][]{{"夕颜妆造","妆造"},{"星巴克","餐饮"}})for(boolean pageFirst:new boolean[]{false,true}){
+   String name=example[0],category=example[1],amount=(++i+20)+".00",key="m"+i;
+   String[] page=PagePayParser.parse("微信支付",java.util.Arrays.asList("支付成功","¥"+amount,"商户："+name));
+   String[] notice=Parse.read("微信支付","支付成功 ¥"+amount+"，商户："+name);
+   assertEquals(category,page[2]);assertEquals(category,notice[2]);
+   assertEquals(category,Journal.parse("商户名称："+name+"\n实付 ¥"+amount,true).get(0).cat);
+   PayReview.accept(d,pageFirst,key,"微信支付",now,now,pageFirst?page:notice);
+   PayReview.accept(d,!pageFirst,key+"-later","微信支付",now,now,pageFirst?notice:page);
+   assertEquals(category,d.local(key).getString("category"));
+  }
+  assertEquals(4,d.count("SELECT count(*) FROM entries"));
+ }
+ @Test public void pay52ReceiptAfterSync()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean("active",true).apply();
+  for(boolean page:new boolean[]{true,false}){
+   String key=page?"scan":"notice",ch=page?"微信支付":"银行卡";
+   String[] bill={page?"25":"26","面馆","餐饮"};
+   PayReview.accept(d,page,key,ch,t,t,bill);JSONObject row=d.local(key);assertNotNull(row);
+   d.confirmLocal(key,page?27:28,row,row.toString());
+   PayReview.accept(d,!page,key+"2",page?"银行卡":"微信支付",t,t,bill);
+   assertNull(d.local(key+"2"));
+   PayReview.accept(d,page,key,ch,t,t,bill);
+   assertNull(d.local(key));assertEquals(0,PayReview.count(d));
+  }
+  assertEquals(2,d.count("SELECT count(*) FROM mirror"));assertEquals(0,d.count("SELECT count(*) FROM entries"));
+ }
+ @Test public void pay52ProtectEditedRowsAndDeletedReceipts()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();String c="微信支付";
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean("active",true).apply();
+  PayReview.accept(d,true,"before",c,t,t,new String[]{"24","","待分类"});
+  JSONObject row=d.local("before");d.confirmLocal("before",21,row,row.toString());
+  d.editMirror(21,new JSONObject().put("category","其他").put("note","手动备注"),false);
+  PayReview.accept(d,false,"later",c,t,t,new String[]{"24","面馆","餐饮"});
+  assertEquals("面馆",d.mirrorRow(21).getString("merchant"));
+  assertEquals("其他",d.mirrorRow(21).getString("category"));assertEquals("手动备注",d.mirrorRow(21).getString("note"));
+  d.editMirror(21,null,true);
+  PayReview.accept(d,false,"after-delete","银行",t,t,new String[]{"24","面馆","餐饮"});
+  assertNull(d.local("after-delete"));assertNull(d.mirrorRow(21));
+  d.prefs.edit().putBoolean(PayReview.REVIEW,true).apply();
+  PayReview.accept(d,true,"pending",c,t,t,new String[]{"32","面馆","餐饮"});
+  assertTrue(PayReview.finish(d,"pending",null,true));
+  PayReview.accept(d,false,"late","银行卡",t,t,new String[]{"32","面馆","餐饮"});
+  assertEquals(0,PayReview.count(d));
+ }
+ @Test public void pay52SeparatePurchases()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();String c="支付宝";
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean("active",true).apply();
+  PayReview.accept(d,true,"restaurant",c,t,t,new String[]{"16","面馆","餐饮"});
+  PayReview.accept(d,true,"shop",c,t,t,new String[]{"16","超市","购物"});
+  assertNotNull(d.local("shop"));
+  for(String number:new String[]{"77777771","77777772"}){
+   String[] f=PagePayParser.parse(c,java.util.Arrays.asList("支付成功","¥39","商户：面馆","交易单号："+number));
+   PayReview.accept(d,true,"p"+number,c,t,t,f);
+   PayReview.accept(d,false,"n"+number,c,t,t,Parse.read("支付宝","支付成功 ¥39，商户：面馆，交易单号："+number));
+   assertNotNull(d.local("p"+number));assertNull(d.local("n"+number));
+  }
+  assertEquals(4,d.count("SELECT count(*) FROM entries"));
+  d.getWritableDatabase().execSQL("UPDATE pay_review SET at=? WHERE id='shop'",new Object[]{t-61000});
+  PayReview.accept(d,false,"outside",c,t,t,new String[]{"16","超市","购物"});
+  assertNotNull(d.local("outside"));
+ }
+ @Test public void pay52KeepLongMerchant(){
+  String name=new String(new char[513]).replace('\0','青');
+  Journal.Item pasted=Journal.parse(name+" 23.00元",false).get(0);
+  assertEquals(name,pasted.title);assertEquals(name,pasted.memo);
+  assertEquals(name,Journal.parse("商户名称："+name+"\n¥23.00",true).get(0).title);
+  assertEquals(name,Journal.parse(name+"\n¥23.00",true).get(0).title);
+ }
+ String[] pay52WebView(PayAssist svc,String heading,String body){
+  android.view.accessibility.AccessibilityWindowInfo w=android.view.accessibility.AccessibilityWindowInfo.obtain();
+  ShadowAccessibilityWindowInfo window=Shadows.shadowOf(w);
+  window.setTitle(heading);window.setActive(true);window.setFocused(true);window.setId(42);
+  window.setType(android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION);
+  android.view.accessibility.AccessibilityNodeInfo root=android.view.accessibility.AccessibilityNodeInfo.obtain();
+  root.setVisibleToUser(true);root.setPackageName("com.tencent.mm");root.setClassName("android.webkit.WebView");
+  root.setText(body);root.setBoundsInScreen(new android.graphics.Rect(0,0,500,1000));
+  Shadows.shadowOf(root).setAccessibilityWindowInfo(w);
+  svc.pkg="com.tencent.mm";svc.activity="com.tencent.mm.WebViewUI";svc.window=root.getWindowId();
+  return svc.readRoot(svc.generation,root);
+ }
+ @Test public void pay52TransferTitleOnly()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,false).putBoolean("includeTransfers",false).apply();
+  PayAssist svc=Robolectric.buildService(PayAssist.class).create().get();
+  try{
+   assertNull(pay52WebView(svc,"转账成功","小青\n¥25"));
+   assertEquals(0,PayReview.count(d));
+   d.prefs.edit().putBoolean("includeTransfers",true).apply();
+   String[] transfer=pay52WebView(svc,"转账成功","小青\n¥25");
+   assertTrue(PagePayParser.transfer(transfer));assertEquals("25",transfer[0]);
+   PayReview.accept(d,true,"web","微信支付",t,t,transfer);
+   assertNull(d.local("web"));assertTrue(PayReview.get(d,"web").getBoolean("personalTransfer"));
+   String[] empty=pay52WebView(svc,"转账成功","小青");
+   assertTrue(PagePayParser.transfer(empty));assertEquals("",empty[0]);
+   String[] ocr=PayAssist.parseResult("微信支付",java.util.Arrays.asList("小青","￥25"),PayAssist.Result.TRANSFER,false);
+   assertTrue(PagePayParser.transfer(ocr));PayReview.accept(d,true,"memory","微信支付",t,t,ocr);
+   assertEquals(1,PayReview.count(d));assertEquals(0,d.count("SELECT count(*) FROM entries"));
+   for(String text:new String[]{"支付失败","收款成功","输入密码","聊天","交易列表"}){
+    assertNull(pay52WebView(svc,text,"小青\n￥25"));
+    assertNull(pay52WebView(svc,"转账成功",text+"\n￥25"));
+   }
+   svc.announced=PayAssist.Result.PAYMENT;
+   assertNull(pay52WebView(svc,"转账成功","小青\n￥25"));
+   long token=svc.generation;svc.onInterrupt();
+   assertFalse(svc.active(token));assertEquals(PayAssist.Result.NONE,svc.announced);
+   assertNull(pay52WebView(svc,"微信","小青\n￥25"));
+  }finally{svc.onDestroy();}
+ }
+ @Test public void pay52RenameAndHide(){
+  Store d=s.db;
+  s.addCustomCat("食物",false);s.addCustomCat("用餐",false);
+  android.content.SharedPreferences.Editor e=d.prefs.edit();
+  LocalStore.categoryAlias(e,"餐饮","食物",false,false);
+  LocalStore.categoryAlias(e,"食物","用餐",false,false);
+  e.putStringSet(LocalStore.removedKey(false),new java.util.HashSet<>(java.util.Arrays.asList("餐饮","食物"))).apply();
+  assertEquals("用餐/早饭",d.recognizedCategory("餐饮/早饭",false));
+  assertEquals("餐饮",d.recognizedCategory("餐饮",true));
+  assertEquals("用餐",d.recognizedCategory(Journal.classify("星巴克"),false));
+  d.prefs.edit().putStringSet(LocalStore.removedKey(false),new java.util.HashSet<>(java.util.Arrays.asList("餐饮","食物","用餐"))).apply();
+  assertEquals("待分类",d.recognizedCategory(Journal.classify("星巴克"),false));
+  e=d.prefs.edit();LocalStore.categoryAlias(e,null,"餐饮",false,false);
+  e.putStringSet(LocalStore.removedKey(false),java.util.Collections.emptySet()).apply();
+  assertEquals("餐饮",d.recognizedCategory(Journal.classify("星巴克"),false));
+ }
+ @Test public void pay52ReceiptWindowAndLegacySchema()throws Exception{
+  Store d=s.db;long now=System.currentTimeMillis();
+  android.database.sqlite.SQLiteDatabase sql=d.getWritableDatabase();
+  sql.execSQL("CREATE TABLE IF NOT EXISTS pay_review(id TEXT PRIMARY KEY,at INTEGER,source TEXT,cents INTEGER,data TEXT)");
+  JSONObject legacy=new JSONObject().put("type","支出").put("merchant","面馆").put("cents",1200).put("category","餐饮");
+  sql.execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{"legacy",now,"微信支付",1200,legacy.toString()});
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,true).apply();
+  PayReview.accept(d,true,"seen","微信支付",now,now,new String[]{"12","面馆","餐饮"});
+  assertEquals(1,PayReview.count(d));assertNotNull(PayReview.get(d,"legacy"));
+  String who=PayReview.merchantKey("微信支付","面馆");
+  assertNotNull(PayReview.find(d,sql,"微信支付",who,"",1200,false,now+60000));
+  assertNull(PayReview.find(d,sql,"微信支付",who,"",1200,false,now+60001));
+  // Rolling back to a reader with the old five-column schema still works.
+  sql.execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{"second",now,"微信支付",1200,legacy.toString()});
+  assertEquals(2,d.count("SELECT count(*) FROM pay_review WHERE data IS NOT NULL"));
+  sql.execSQL("UPDATE pay_match SET stamp=?",new Object[]{now-700000});
+  PayReview.accept(d,true,"new","微信支付",now,now,new String[]{"33","书店","学习科研"});
+  assertEquals(0,d.count("SELECT count(*) FROM pay_match WHERE id='seen'"));
+ }
+
+ JSONObject removed52(long id)throws Exception{
+  return new JSONObject().put("rows",new JSONArray().put(new JSONObject().put("id",id).put("removed",true))).put("next",63);
+ }
+ @Test public void desktopDeleteAfterLostAck()throws Exception{
+  LostReply link=new LostReply(){
+   @Override String post(String path,String body)throws Exception{
+    if(!first&&path.equals("/append"))return "[{\"r\":\"removed\",\"id\":90}]";
+    return super.post(path,body);
+   }
+  };
+  loseReply(link);
+  assertTrue(Sync.push(s.db,link));assertTrue(Sync.push(s.db,link));
+  assertNull(s.db.local("retry"));assertNull(s.db.mirrorRow(90));assertFalse(s.db.pending());
+  assertEquals(0,s.db.count("SELECT count(*) FROM sync_issues"));
+  link.first=true;loseReply(link);
+  s.db.updateLocal("retry",s.db.local("retry").put("note","我改过"));
+  assertTrue(Sync.push(s.db,link));assertFalse(s.db.pending());
+  assertEquals("我改过",s.db.issueRow("D:90").getString("note"));
+  assertTrue(s.db.resolveDeletion("D:90",false));s.db.applyPage(removed52(90),true);
+  assertNull(s.db.issueRow("D:90"));assertFalse(s.db.pending());
+ }
+ @Test public void durableDeletionConflict()throws Exception{
+  sample("mirror","2028-02-29","支出","交通/地铁",300,"08:11");
+  s.db.editMirror(98,new JSONObject().put("note","未上传").put("project","外拍 · 甲").put("reimbursable",true),false);
+  s.db.applyPage(removed52(98),true);
+  s.db.close();s.db.getWritableDatabase();
+  s.db.applyPage(removed52(98),true);
+  assertEquals(63,s.db.seq());assertNull(s.db.mirrorRow(98));
+  assertEquals(1,s.db.count("SELECT count(*) FROM sync_issues"));
+  assertEquals(0,s.db.count("SELECT count(*) FROM edits"));
+  assertEquals(0,LedgerExport.summarize(s.db,null,null).count);
+  JSONObject snapshot=s.db.issueRow("D:98");
+  assertEquals("未上传",snapshot.getString("note"));assertEquals("外拍 · 甲",snapshot.getString("project"));
+  assertTrue(snapshot.getBoolean("reimbursable"));
+  assertTrue(s.db.resolveDeletion("D:98",true));assertFalse(s.db.resolveDeletion("D:98",true));
+  s.db.applyPage(removed52(98),true);
+  assertEquals(0,s.db.count("SELECT count(*) FROM sync_issues"));
+  assertEquals(1,LedgerExport.summarize(s.db,null,null).count);
+  JSONArray next=Sync.prepare(s.db,new java.util.ArrayList<>(),new java.util.ArrayList<>());
+  assertEquals(1,next.length());assertEquals("未上传",next.getJSONObject(0).getString("note"));
+  assertEquals(36,next.getJSONObject(0).getString("ref").length());assertFalse(next.getJSONObject(0).has("id"));
+ }
+ @Test public void bothDeleteNoConflict()throws Exception{
+  sample("mirror","2028-02-29","支出","交通",300,"08:11");
+  s.db.editMirror(98,null,true);s.db.applyPage(removed52(98),true);
+  assertEquals(0,s.db.count("SELECT count(*) FROM sync_issues"));
+  assertEquals(0,s.db.count("SELECT count(*) FROM edits"));
+ }
+ String fakeSync52(String note)throws Exception{
+  String id=java.util.UUID.randomUUID().toString();
+  s.db.insertLocal(id,new JSONObject().put("ref",id).put("date","2028-02-29").put("type","支出")
+    .put("merchant","样例").put("category","餐饮").put("cents",1200).put("note",note));
+  return id;
+ }
+ class MixedSync52 extends Stub{
+  int count,withdrawn,edited,attempts;
+  boolean legacy;
+  MixedSync52()throws Exception{}
+  @Override String post(String path,String body)throws Exception{
+   if(path.equals("/append")){
+    assertTrue(body.getBytes("UTF-8").length<=65536);
+    attempts++;
+    JSONArray batch=new JSONArray(body),ack=new JSONArray();
+    if(legacy)for(int i=0;i<batch.length();i++)if("旧版拒绝".equals(batch.getJSONObject(i).optString("note")))throw new Sync.Rejected(400);
+    for(int i=0;i<batch.length();i++)ack.put(new JSONObject().put("r","ok").put("id",200+(++count)));
+    return ack.toString();
+   }
+   if(path.equals("/edit")){
+    if("remove".equals(new JSONObject(body).getString("op")))withdrawn++;else edited++;
+    return "{\"ok\":true}";
+   }
+   return super.post(path,body);
+  }
+ }
+ @Test public void syncQuarantineAndRepair()throws Exception{
+  MixedSync52 link=new MixedSync52();
+  String good=new String(new char[512]).replace('\0','例'),bad=fakeSync52(good+"超");
+  s.db.getWritableDatabase().execSQL("UPDATE entries SET stamp=0 WHERE id=?",new Object[]{bad});
+  for(int i=0;i<30;i++){
+   String id=fakeSync52(good);
+   s.db.updateLocal(id,s.db.local(id).put("merchant",good));
+  }
+  sample("mirror","2028-02-29","支出","交通",400,"10:20");
+  s.db.editMirror(98,new JSONObject().put("note","排队编辑"),false);
+  s.db.getWritableDatabase().execSQL("INSERT INTO entries VALUES('withdraw52',1,?,'撤回中','')",new Object[]{new JSONObject().put("ref",java.util.UUID.randomUUID().toString()).put("_withdraw",true).toString()});
+  assertTrue(Sync.push(s.db,link));assertEquals(30,link.count);assertEquals(1,link.edited);assertEquals(1,link.withdrawn);
+  assertEquals(9,s.db.seq());assertEquals(1,s.db.count("SELECT count(*) FROM sync_issues"));
+  assertFalse(s.db.pending());assertEquals(good+"超",s.db.local(bad).getString("note"));
+  int attempts=link.attempts;assertTrue(attempts>=2);
+  Sync.push(s.db,link);assertEquals(attempts,link.attempts);
+  s.db.updateLocal(bad,s.db.local(bad).put("note",good));assertTrue(s.db.pending());Sync.push(s.db,link);
+  assertEquals(31,link.count);assertEquals(0,s.db.count("SELECT count(*) FROM sync_issues"));
+ }
+ @Test public void legacyRejectIsolated()throws Exception{
+  MixedSync52 link=new MixedSync52();link.legacy=true;
+  String id=fakeSync52("旧版拒绝");for(int i=0;i<30;i++)fakeSync52("正常");
+  assertTrue(Sync.push(s.db,link));assertEquals(30,link.count);assertFalse(s.db.pending());
+  assertTrue(link.attempts<=14);assertNotNull(s.db.local(id));assertEquals(9,s.db.seq());
+  link.legacy=false;s.db.updateLocal(id,s.db.local(id).put("note","修正"));
+  assertTrue(Sync.push(s.db,link));assertEquals(31,link.count);
+ }
+ @Test public void syncAuthErrorNotQuarantined()throws Exception{
+  Stub link=new Stub(){@Override String post(String path,String body)throws Exception{throw new Sync.Rejected(403);}};
+  fakeSync52("有效");
+  try{Sync.push(s.db,link);fail();}catch(Sync.Rejected denied){assertEquals(403,denied.status);}
+  assertTrue(s.db.pending());assertEquals(0,s.db.count("SELECT count(*) FROM sync_issues"));
+ }
+ @Test public void syncFieldBoundaries()throws Exception{
+  String max=new String(new char[512]).replace('\0','字');
+  JSONObject row=new JSONObject().put("merchant",max).put("note",max).put("date","2028-02-29")
+     .put("time","23:59:59").put("category","学习科研/AI/ChatGPT").put("amount","999999999.99");
+  assertEquals("",SyncFields.error(row));
+  for(String key:new String[]{"merchant","note","project","channel","category"}){
+   int len=key.equals("merchant")||key.equals("note")?512:200;
+   JSONObject fields=new JSONObject().put(key,max.substring(0,len));
+   assertEquals("",SyncFields.error(fields,true));
+   assertFalse(SyncFields.error(fields.put(key,max.substring(0,len)+"超"),true).isEmpty());
+  }
+  for(String[] bad:new String[][]{{"time","24:00"},{"date","2027-02-29"},{"type","未知"},{"amount","0"},{"amount","1.234"},{"amount","1000000000"}})
+   assertFalse(SyncFields.error(new JSONObject().put(bad[0],bad[1]),true).isEmpty());
+ }
+ @Test public void editRejectedThenRemoved()throws Exception{
+  Stub link=new Stub(){
+   @Override String post(String path,String body)throws Exception{
+    if(path.equals("/edit"))throw new Sync.Rejected(400);
+    if(path.equals("/changes"))return removed52(98).put("more",false).toString();
+    return super.post(path,body);
+   }
+  };
+  sample("mirror","2028-02-29","支出","交通",400,"10:20");
+  s.db.editMirror(98,new JSONObject().put("note","保留我"),false);
+  Sync.push(s.db,link);Sync.push(s.db,link);
+  assertEquals(1,s.db.issueCount());assertNotNull(s.db.issueRow("D:98"));assertNull(s.db.issueRow("#98"));
+  assertEquals("保留我",s.db.issueRow("D:98").getString("note"));
+  assertFalse(s.db.pending());
+ }
+ @Test public void legacyQuarantineRepairedInSheet()throws Exception{
+  MixedSync52 link=new MixedSync52();link.legacy=true;
+  String id=fakeSync52("旧版拒绝");
+  Sync.push(s.db,link);
+  JSONObject original=s.db.issueRow("L:"+id);
+  assertNotNull(original);
+  JSONObject fixed=new JSONObject(original.toString()).put("note","已核对").put("amount","12.00");
+  assertTrue(SyncIssues.repair(s.db,"L:"+id,original,fixed));
+  assertFalse(SyncIssues.repair(s.db,"L:"+id,original,fixed));
+  assertTrue(Sync.push(s.db,link));assertEquals(1,link.count);assertEquals(0,s.db.issueCount());
+ }
+ @Test public void syncSideTableLazyUpgrade()throws Exception{
+  sample("seed","2028-02-29","支出","交通",500,"11:12");
+  int version=s.db.getReadableDatabase().getVersion();
+  s.db.getWritableDatabase().execSQL("DROP TABLE sync_issues");
+  assertEquals(1,LedgerExport.summarize(s.db,null,null).count);
+  s.db.close();
+  assertEquals(0,s.db.issueCount());assertEquals(version,s.db.getReadableDatabase().getVersion());
+  assertEquals(1,LedgerExport.summarize(s.db,null,null).count);
+ }
+
+ Journal.Item importItem(String merchant,String clock){
+  Journal.Item i=new Journal.Item();i.date="2024-02-29";i.time=clock;i.amount="12.50";i.cat="餐饮";i.title=merchant;return i;
+ }
+ @Test public void importTaskDoesNotSubmitTwice(){
+  java.util.List<Journal.Item> task=java.util.Arrays.asList(importItem("甲面馆","10:05:00"),importItem("乙面馆","10:10:00"));
+  task.get(1).selected=false;
+  s.saveParsed(task,"文字识别",null);s.saveParsed(task,"文字识别",null);
+  assertEquals(1,s.db.count("SELECT count(*) FROM entries"));
+  java.util.List<Journal.Item> next=java.util.Arrays.asList(importItem("甲面馆","10:05:00"),importItem("乙面馆","10:10:00"));
+  s.preview(next,"文字识别",null);
+  assertFalse(next.get(0).selected);assertTrue(next.get(1).selected);
+  View prompt=dialog().getWindow().getDecorView();
+  TextView warn=find(prompt,TextView.class,"疑似重复 · 本机账单");
+  assertNotNull(warn);tap(warn);assertTrue(next.get(0).selected);
+  tap(find(prompt,TextView.class,"确认入账（2 笔）"));
+  assertEquals(3,s.db.count("SELECT count(*) FROM entries"));
+ }
+ @Test public void importShotRetryAndAtomicCleanup()throws Exception{
+  String id=java.util.UUID.randomUUID().toString();
+  java.io.File f=ReceiptFiles.file(s.db,id);
+  assertTrue(f.createNewFile());
+  android.database.sqlite.SQLiteDatabase sql=s.db.getWritableDatabase();
+  sql.execSQL("INSERT INTO shots VALUES(?,?,?,?)",new Object[]{id,1,"已识别","test"});
+  java.util.List<Journal.Item> batch=java.util.Arrays.asList(importItem("甲面馆","10:05:00"),importItem("乙面馆","10:10:00"));
+  sql.execSQL("CREATE TRIGGER fail_import BEFORE INSERT ON entries WHEN (SELECT COUNT(*) FROM entries)>0 BEGIN SELECT RAISE(ABORT,'fail'); END");
+  s.saveParsed(batch,"截图识别",id);
+  assertEquals(0,s.db.count("SELECT count(*) FROM entries"));assertTrue(f.exists());assertEquals(1,s.shotCount());
+  sql.execSQL("DROP TRIGGER fail_import");
+  batch.get(1).selected=false;
+  s.saveParsed(batch,"截图识别",id);assertFalse(f.exists());assertEquals(0,s.shotCount());
+  s.saveParsed(java.util.Arrays.asList(importItem("甲面馆","10:05:00"),importItem("乙面馆","10:10:00")),"截图识别",id);
+  assertEquals(1,s.db.count("SELECT count(*) FROM entries"));
+  // Simulate process death after SQLite committed, before deleting the private image.
+  assertTrue(f.createNewFile());
+  sql.execSQL("INSERT INTO shots VALUES(?,?,?,?)",new Object[]{id,1,"已入账",""});
+  s.saveParsed(java.util.Collections.singletonList(importItem("丙面馆","10:20:00")),"截图识别",id);
+  assertEquals(1,s.db.count("SELECT count(*) FROM entries"));
+  Main restored=Robolectric.buildActivity(Main.class).setup().get();
+  assertFalse(f.exists());assertEquals(0,restored.db.count("SELECT count(*) FROM shots"));
+ }
+
+ @Test public void importNewScreenshotAfterPaymentAndEditLongName()throws Exception{
+  JSONObject pay=new JSONObject().put("date","2024-02-29").put("time","15:18:02").put("merchant","面馆")
+    .put("category","餐饮").put("type","支出").put("cents",1250).put("channel","微信支付");
+  s.db.insertLocal("payment",pay);
+  String id=java.util.UUID.randomUUID().toString();
+  s.db.getWritableDatabase().execSQL("INSERT INTO shots VALUES(?,?,?,?)",new Object[]{id,1,"已识别","test"});
+  Journal.Item copy=importItem("面馆","15:18:00");
+  s.preview(java.util.Collections.singletonList(copy),"截图识别",id);
+  assertFalse(copy.selected);dialog().dismiss();assertEquals(1,s.shotCount());
+  String label=java.lang.String.join("",java.util.Collections.nCopies(600,"乙"));
+  Journal.Item original=importItem(label,"18:45:00");boolean[] saved={false};
+  s.editDraft(original,()->saved[0]=true);
+  View sheet=dialog().getWindow().getDecorView();
+  EditText name=find(sheet,EditText.class,label);
+  assertNotNull(name);tap(text(sheet,"保存修改"));
+  assertFalse(saved[0]);assertEquals(label,name.getText().toString());
+  String valid=label.substring(0,120);name.setText(valid);tap(text(sheet,"保存修改"));
+  assertTrue(saved[0]);assertEquals(valid,original.title);
+  s.saveParsed(java.util.Collections.singletonList(original),"截图识别",id);
+  assertEquals(0,s.shotCount());assertEquals(2,s.db.count("SELECT count(*) FROM entries"));
+ }
+
+ @Test public void importsCheckBatchMirrorPendingAndLocal()throws Exception{
+  sample("mirror","2024-02-29","支出","餐饮",1250,"10:10:00");
+  sample("local","2024-02-29","支出","餐饮",1250,"11:11:00");
+  JSONObject row=new JSONObject().put("date","2024-02-29").put("time","12:12:14").put("type","支出").put("cents",1250).put("merchant","待核对");
+  PayReview.table(s.db).execSQL("INSERT INTO pay_review VALUES(?,?,?,?,?)",new Object[]{"q",1,"test",1250,row.toString()});
+  java.util.List<Journal.Item> batch=java.util.Arrays.asList(importItem("sample","10:10:00"),importItem("sample","11:11:00"),importItem("待核对","12:12:00"),importItem("新商户",""),importItem("新商户",""),importItem("sample","18:10:00"));
+  s.preview(batch,"截图识别",null);
+  for(int i:new int[]{0,1,2,4})assertFalse(batch.get(i).selected);
+  assertTrue(batch.get(3).selected);assertTrue(batch.get(5).selected);
+  for(String where:new String[]{"本机账单","电脑镜像","待确认付款","本次导入"})assertNotNull(text(sheetView(),"疑似重复 · "+where));
+  tap(text(sheetView(),"确认入账（2 笔）"));assertEquals(3,s.db.count("SELECT count(*) FROM entries WHERE "+Store.LOCAL_ROWS));
+  assertEquals(1,PayReview.count(s.db));
+ }
+ @Test public void importsRecheckBeforeCommitAndKeepInvalidText()throws Exception{
+  Journal.Item item=importItem("sample","10:10:00");
+  s.preview(java.util.Collections.singletonList(item),"文字识别",null);assertTrue(item.selected);
+  sample("automatic","2024-02-29","支出","餐饮",1250,"10:10:00");
+  tap(text(sheetView(),"确认入账（1 笔）"));
+  assertFalse(item.selected);assertTrue(dialog().isShowing());dialog().dismiss();
+  String original=java.lang.String.join("",java.util.Collections.nCopies(600,"甲"));
+  item=importItem(original,"18:00:00");
+  s.preview(java.util.Collections.singletonList(item),"文字识别",null);
+  tap(text(sheetView(),"确认入账（1 笔）"));assertTrue(dialog().isShowing());
+  assertEquals(original,item.title);assertEquals(1,s.db.count("SELECT count(*) FROM entries"));
+  item.title="新商户";tap(text(sheetView(),"确认入账（1 笔）"));
+  assertEquals(2,s.db.count("SELECT count(*) FROM entries"));
+ }
+
+ int exportPicker(Main main,String from,String to){
+  main.launchExportPicker(from,to);
+  ShadowActivity.IntentForResult pending=Shadows.shadowOf(main).getNextStartedActivityForResult();
+  assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT,pending.intent.getAction());return pending.requestCode;
+ }
+ void exportCheck(Main main,int code,String... dates)throws Exception{
+  java.io.File temp=java.io.File.createTempFile("exportCheck",".csv",main.getCacheDir());
+  java.nio.file.Files.write(temp.toPath(),java.util.Collections.singletonList("keep"));
+  android.net.Uri uri=android.net.Uri.parse("content://test/"+temp.getName());
+  java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+  java.util.concurrent.atomic.AtomicInteger writes=new java.util.concurrent.atomic.AtomicInteger();
+  Shadows.shadowOf(main.getContentResolver()).registerOutputStreamSupplier(uri,()->{
+   writes.incrementAndGet();
+   try{return new java.io.FileOutputStream(temp){
+    @Override public void close()throws java.io.IOException{super.close();done.countDown();}
+   };}catch(java.io.IOException ex){throw new RuntimeException(ex);}
+  });
+  main.onActivityResult(code,Activity.RESULT_OK,new android.content.Intent().setData(uri));
+  if(dates.length==0){
+   assertFalse(done.await(150,java.util.concurrent.TimeUnit.MILLISECONDS));assertEquals(0,writes.get());
+   assertEquals(java.util.Collections.singletonList("keep"),java.nio.file.Files.readAllLines(temp.toPath()));return;
+  }
+  assertTrue(done.await(3,java.util.concurrent.TimeUnit.SECONDS));assertEquals(1,writes.get());
+  java.util.List<String> rows=java.nio.file.Files.readAllLines(temp.toPath());
+  assertEquals(1+dates.length,rows.size());assertTrue(rows.get(0).startsWith("\ufeff日期,时间,类型"));
+  for(int i=0;i<dates.length;i++)assertTrue(rows.get(i+1),rows.get(i+1).startsWith("\""+dates[i]+"\","));
+ }
+ @Test public void exportOneShotSurvivesRotationAndRebuild()throws Exception{
+  sample("first","2023-12-31","支出","餐饮",300,"10:00:00");
+  sample("second","2024-01-01","收入","工资",1500,"11:00:00");
+  sample("mirror","2024-02-29","支出","交通",600,"12:00:00");
+  org.robolectric.android.controller.ActivityController<Main> ctl=Robolectric.buildActivity(Main.class).setup();
+  int leap=exportPicker(ctl.get(),"2024-02-29","2024-02-29");
+  Main rotated=ctl.recreate().get();
+  exportCheck(rotated,leap,"2024-02-29");exportCheck(rotated,leap);
+  int cross=exportPicker(rotated,"2023-12-31","2024-01-01");
+  Bundle state=new Bundle();ctl.pause().saveInstanceState(state).stop().destroy();
+  s.db.close();Store.instance=null;
+  Main next=Robolectric.buildActivity(Main.class).create(state).start().restoreInstanceState(state).resume().visible().get();
+  s=next;
+  exportCheck(next,cross,"2024-01-01","2023-12-31");
+  Main stale=Robolectric.buildActivity(Main.class).create(state).start().restoreInstanceState(state).resume().visible().get();
+  exportCheck(stale,cross);
+ }
+ @Test public void exportCancelLossAndExplicitAll()throws Exception{
+  sample("old","2023-12-31","收入","工资",1500,"10:00:00");
+  sample("mirror","2024-02-29","支出","交通",600,"12:00:00");
+  int first=exportPicker(s,"2024-02-29","2024-02-29");
+  s.onActivityResult(first,Activity.RESULT_CANCELED,null);
+  int next=exportPicker(s,"2023-12-31","2023-12-31");
+  assertNotEquals(first,next);exportCheck(s,first);exportCheck(s,next,"2023-12-31");
+  int lost=exportPicker(s,"2023-12-31","2023-12-31");
+  exportCheck(Robolectric.buildActivity(Main.class).setup().get(),lost);
+  int invalid=exportPicker(s,"2023-12-31","2023-12-31");
+  s.onActivityResult(invalid,Activity.RESULT_OK,new android.content.Intent().setData(android.net.Uri.parse("file:///bad")));
+  exportCheck(s,invalid);
+  int all=exportPicker(s,null,null);exportCheck(s,all,"2024-02-29","2023-12-31");
+ }
+
+ @Test public void exportInvalidRangeAndStreamFailureNeverReplay()throws Exception{
+  sample("first","2023-12-31","支出","餐饮",300,"10:00:00");
+  assertNull(LedgerExport.Request.begin(s.db,"2023-02-29","2023-02-29"));
+  assertNull(LedgerExport.Request.begin(s.db,"2024-01-01",null));
+  assertNull(LedgerExport.Request.begin(s.db,"2024-01-01","2023-12-31"));
+  int failCode=exportPicker(s,"2023-12-31","2023-12-31");
+  android.net.Uri uri=android.net.Uri.parse("content://test/unwritable");
+  java.util.concurrent.CountDownLatch fail=new java.util.concurrent.CountDownLatch(1);
+  Shadows.shadowOf(s.getContentResolver()).registerOutputStreamSupplier(uri,()->{
+   fail.countDown();throw new SecurityException("denied");
+  });
+  s.onActivityResult(failCode,Activity.RESULT_OK,new android.content.Intent().setData(uri));
+  assertTrue(fail.await(3,java.util.concurrent.TimeUnit.SECONDS));exportCheck(s,failCode);
+  int lost=exportPicker(s,"2023-12-31","2023-12-31");
+  Bundle state=new Bundle();s.pendingExport.save(state);
+  state.getBundle(LedgerExport.Request.KEY).remove("from");
+  s.pendingExport=LedgerExport.Request.restore(state);
+  assertNull(s.pendingExport);exportCheck(s,lost);
+  int fresh=exportPicker(s,"2023-12-31","2023-12-31");
+  exportCheck(s,fresh,"2023-12-31");
+ }
+
+ // ==================== F01-F09 前端界面与交互回归测试 ====================
+
+ @Test public void f01DraftLifecycleAndProtection()throws Exception{
+  Topics.put(s.db,"昔涟",false,java.util.Collections.emptyList(),false);
+  Topics.put(s.db,"CP31",true,java.util.Collections.emptyList(),false);
+
+  // 1) AI 档位 + 补写备注 + 金额 + 日期时间 + 可报销：重建 Activity 后原样恢复
+  org.robolectric.android.controller.ActivityController<Main> ctl=Robolectric.buildActivity(Main.class).setup();
+  Main a=ctl.get();
+  a.openEntry(a.page,new android.graphics.PointF(-1,-1));frames(250);
+  a.addCat="学习科研/AI/ChatGPT";a.addStep=2;a.addAmount="99.99";a.addReimbursable=true;
+  a.addDate=a.calendarFor("2026-06-15");
+  a.addDate.set(java.util.Calendar.HOUR_OF_DAY,19);a.addDate.set(java.util.Calendar.MINUTE,42);
+  a.draftDateEdited=true;
+  a.draw();frames(160);
+  tap(text(a.col,"Pro"));
+  a.addNote.setText("年付");frames(80);
+  assertTrue(a.hasModifiedDraft());
+
+  Bundle saved=new Bundle();
+  ctl.pause().saveInstanceState(saved).stop().destroy();
+  Main restored=Robolectric.buildActivity(Main.class).create(saved).start().restoreInstanceState(saved).resume().visible().get();
+  frames(160);
+  assertEquals(2,restored.addStep);
+  assertEquals("99.99",restored.addAmount);
+  assertEquals("支出",restored.addType);
+  assertEquals("学习科研/AI/ChatGPT",restored.addCat);
+  assertTrue(restored.addReimbursable);
+  assertEquals("Pro",restored.addNote.tier);
+  assertEquals("年付",restored.addNote.getText().toString());
+  assertEquals("ChatGPT Pro · 年付",restored.addNote.value());
+  assertEquals("2026-06-15 19:42",restored.fmt("yyyy-MM-dd HH:mm",restored.addDate.getTime()));
+
+  // 2) Cos 角色与活动恢复
+  restored.addCat="Cosplay/假发";restored.addRole="昔涟";restored.addProject="CP31";restored.draw();frames(120);
+  Bundle cosSaved=new Bundle();
+  restored.onSaveInstanceState(cosSaved);
+  Main cosRestored=Robolectric.buildActivity(Main.class).create(cosSaved).start().restoreInstanceState(cosSaved).resume().visible().get();
+  frames(120);
+  assertEquals("Cosplay/假发",cosRestored.addCat);
+  assertEquals("昔涟",cosRestored.addRole);
+  assertEquals("CP31",cosRestored.addProject);
+
+  // 3) 仅改报销或仅改日期均有保护；默认未改草稿不拦截
+  cosRestored.cancelEntry();frames(120);
+  assertEquals(0,cosRestored.addStep);
+  // 取消后重建不复活
+  Bundle afterCancel=new Bundle();
+  cosRestored.onSaveInstanceState(afterCancel);
+  Main cleanAfterCancel=Robolectric.buildActivity(Main.class).create(afterCancel).start().restoreInstanceState(afterCancel).resume().visible().get();
+  assertEquals(0,cleanAfterCancel.addStep);
+
+  cleanAfterCancel.openEntry(cleanAfterCancel.page,new android.graphics.PointF(-1,-1));frames(200);
+  cleanAfterCancel.addCat="餐饮";cleanAfterCancel.addStep=2;cleanAfterCancel.draw();frames(100);
+  assertFalse(cleanAfterCancel.hasModifiedDraft());
+  cleanAfterCancel.addReimbursable=true;
+  assertTrue(cleanAfterCancel.hasModifiedDraft());
+  cleanAfterCancel.onNewIntent(new android.content.Intent(QuickWidget.IN));
+  assertNotNull(text(sheetView(),"当前账单还没保存"));
+  tap(text(sheetView(),"继续编辑"));
+  assertEquals(2,cleanAfterCancel.addStep);
+
+  // 仅改日期也有保护
+  cleanAfterCancel.addReimbursable=false;
+  assertFalse(cleanAfterCancel.hasModifiedDraft());
+  cleanAfterCancel.addDate.add(java.util.Calendar.DATE,-1);
+  assertTrue(cleanAfterCancel.hasModifiedDraft());
+  cleanAfterCancel.onNewIntent(new android.content.Intent(TodayWidget.OPEN));
+  assertNotNull(text(sheetView(),"当前账单还没保存"));
+  tap(text(sheetView(),"继续编辑"));
+
+  // 保存后重建不复活
+  cleanAfterCancel.addAmount="18.00";
+  cleanAfterCancel.saveQuick("支出","餐饮","18.00","午饭",cleanAfterCancel.addDate);frames(100);
+  assertEquals(0,cleanAfterCancel.addStep);
+  Bundle afterSave=new Bundle();
+  cleanAfterCancel.onSaveInstanceState(afterSave);
+  Main cleanAfterSave=Robolectric.buildActivity(Main.class).create(afterSave).start().restoreInstanceState(afterSave).resume().visible().get();
+  assertEquals(0,cleanAfterSave.addStep);
+
+  // 分享入口重建不重复导入
+  android.content.Intent share=new android.content.Intent(android.content.Intent.ACTION_SEND)
+    .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT,"午饭 25元");
+  org.robolectric.android.controller.ActivityController<Main> shareCtl=Robolectric.buildActivity(Main.class,share).setup();
+  frames(160);
+  Dialog firstShareDlg=dialog();assertNotNull(firstShareDlg);firstShareDlg.dismiss();
+  Bundle shareState=new Bundle();
+  shareCtl.pause().saveInstanceState(shareState).stop().destroy();
+  Main shareRecreated=Robolectric.buildActivity(Main.class,share).create(shareState).start().restoreInstanceState(shareState).resume().visible().get();
+  frames(160);
+  assertNull(shareRecreated.pendingText);
+  assertFalse(dialog()!=null&&dialog().isShowing()&&text(dialog().getWindow().getDecorView(),"核对识别结果")!=null);
+ }
+
+ @Test public void f02CategoryDeleteTwoStepAndVerification()throws Exception{
+  sample("m1","2026-05-01","支出","餐饮",2000,"12:00");
+  sample("m2","2026-05-02","支出","餐饮",3000,"12:30");
+  sample("prev","2026-04-15","支出","餐饮",4000,"12:00");
+  sample("inc","2026-05-03","收入","餐饮",5000,"12:00");
+  s.db.insertLocal("claim1",new JSONObject().put("date","2026-05-04").put("time","13:00")
+    .put("type","支出").put("category","餐饮").put("amount","60.00").put("cents",6000)
+    .put("merchant","差旅餐").put("reimbursable",true));
+  s.db.includeReimbursable(false);
+  s.month=s.calendarFor("2026-05-01");s.statsIncome=false;s.home(1);frames(200);
+
+  // 打开删除弹窗：默认选中本月，只有 取消 + 单一危险按钮，点选范围不会立即删除
+  s.deleteCategory("餐饮");frames(160);
+  View sheet=sheetView();
+  assertNotNull(text(sheet,"取消"));
+  assertNotNull(text(sheet,"删除本月 2 笔"));
+  assertNull(text(sheet,"删除全部 3 笔"));
+  tap((View)text(sheet,"全部时间（含历史月份）").getParent().getParent());frames(80);
+  assertNotNull(text(sheet,"继续确认全部 3 笔"));
+  assertEquals(5,s.db.count("SELECT count(*) FROM entries"));
+  tap(text(sheet,"取消"));frames(80);
+  assertEquals(5,s.db.count("SELECT count(*) FROM entries"));
+
+  // 确认仅删本月：保留上月、报销项与收入方向
+  s.deleteCategory("餐饮");frames(120);
+  tap(text(sheetView(),"删除本月 2 笔"));frames(120);
+  assertNull(s.db.local("m1"));assertNull(s.db.local("m2"));
+  assertNotNull(s.db.local("prev"));
+  assertNotNull(s.db.local("claim1"));
+  assertNotNull(s.db.local("inc"));
+
+  // 全部时间需二次确认，且确认前检测 ID 集合变化
+  sample("m3","2026-05-06","支出","餐饮",1500,"12:00");
+  s.deleteCategory("餐饮");frames(120);
+  View step1=sheetView();
+  tap((View)text(step1,"全部时间（含历史月份）").getParent().getParent());frames(80);
+  tap(text(step1,"继续确认全部 2 笔"));frames(120);
+  View step2=sheetView();
+  assertNotNull(text(step2,"确认删除全部时间的「餐饮」支出？"));
+  assertNotNull(text(step2,"删除全部 2 笔"));
+  // 在二次确认前插入新账单 -> 应拦截并重新展示
+  sample("m4","2026-05-07","支出","餐饮",1000,"12:00");
+  tap(text(step2,"删除全部 2 笔"));frames(120);
+  assertNotNull(s.db.local("prev"));assertNotNull(s.db.local("m3"));assertNotNull(s.db.local("m4"));
+  // 重新走完整二次确认删除全部 3 笔支出，仍不误伤收入与被排除的报销项
+  View refreshed=sheetView();
+  tap((View)text(refreshed,"全部时间（含历史月份）").getParent().getParent());frames(80);
+  tap(text(refreshed,"继续确认全部 3 笔"));frames(120);
+  tap(text(sheetView(),"删除全部 3 笔"));frames(120);
+  assertNull(s.db.local("prev"));assertNull(s.db.local("m3"));assertNull(s.db.local("m4"));
+  assertNotNull(s.db.local("inc"));
+  assertNotNull(s.db.local("claim1"));
+ }
+
+ @Test public void f03PayReviewLiveRefreshAndNoLeak()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean("active",true).putBoolean(PayReview.REVIEW,true).apply();
+  PayReview.accept(d,false,"miss","支付宝",t,t,new String[]{"","瑞幸","餐饮"});
+  PayReview.accept(d,false,"other","微信支付",t+100,t+100,new String[]{"15.00","超市","购物"});
+  PayReview.list(s);frames(200);
+  Dialog dlg=dialog();assertTrue(dlg.isShowing());
+  ListView lv=find(dlg.getWindow().getDecorView(),ListView.class,null);assertNotNull(lv);
+  assertEquals(2,lv.getAdapter().getCount());
+  assertNotNull(text(dlg.getWindow().getDecorView(),"共 2 笔 · 确认后才会计入账本"));
+  View missCard=lv.getAdapter().getView(1,null,lv);
+  assertFalse(text(missCard,"确认记账").isEnabled());
+
+  // 另一渠道补齐 ¥29.50 -> 弹窗原地刷新，无需重开即可确认
+  PayReview.accept(d,false,"fill","支付宝",t+200,t,new String[]{"29.50","瑞幸","餐饮"});
+  frames(200);
+  assertTrue(dlg.isShowing());
+  View updatedCard=lv.getAdapter().getView(1,null,lv);
+  assertTrue(text(updatedCard,"确认记账").isEnabled());
+  assertTrue(text(updatedCard,PayReview.summary(PayReview.get(d,"miss")))!=null);
+
+  // 通知栏外部处理 other -> 原卡自动移除且数量更新
+  assertTrue(PayReview.finish(d,"other",null,true));
+  frames(200);
+  assertEquals(1,lv.getAdapter().getCount());
+  assertNotNull(text(dlg.getWindow().getDecorView(),"共 1 笔 · 确认后才会计入账本"));
+
+  // 快速连点确认记账 -> 只入账一次并自动关闭弹窗
+  View lastCard=lv.getAdapter().getView(0,null,lv);
+  TextView saveBtn=text(lastCard,"确认记账");
+  assertTrue(saveBtn.performClick());
+  saveBtn.performClick();
+  frames(200);
+  assertEquals(1,d.count("SELECT count(*) FROM entries"));
+  assertFalse(dlg.isShowing());
+  assertEquals(0,PayReview.openDialogs);
+  // 关闭后再次触发 reviewChanged 不崩溃、不残留打开弹窗
+  PayReview.changed(d);frames(120);
+  assertFalse(dlg.isShowing());
+ }
+
+ @Test public void f04StatsPlotKeyboardAndA11y()throws Exception{
+  sample("d1","2026-05-01","支出","餐饮",1200,"08:15");
+  sample("d31","2026-05-31","支出","餐饮",3400,"20:00");
+  s.month=s.calendarFor("2026-05-10");s.period=Screen.YEARLY;s.statsIncome=false;s.home(1);frames(250);
+  StatsPanel.Plot yearPlot=find(s.col,StatsPanel.Plot.class,null);assertNotNull(yearPlot);
+  assertTrue(yearPlot.isFocusable());
+  // 模拟退款柱值以验证读屏描述覆盖零值、普通与退款
+  yearPlot.a.days[0]=1000;yearPlot.a.days[1]=0;yearPlot.a.days[2]=-500;
+  android.view.accessibility.AccessibilityNodeProvider provider=yearPlot.getAccessibilityNodeProvider();
+  assertNotNull(provider);
+  android.view.accessibility.AccessibilityNodeInfo n0=provider.createAccessibilityNodeInfo(0);
+  android.view.accessibility.AccessibilityNodeInfo n1=provider.createAccessibilityNodeInfo(1);
+  android.view.accessibility.AccessibilityNodeInfo n2=provider.createAccessibilityNodeInfo(2);
+  android.view.accessibility.AccessibilityNodeInfo n11=provider.createAccessibilityNodeInfo(11);
+  assertTrue(n0.getContentDescription().toString().contains("¥10.00"));
+  assertTrue(n1.getContentDescription().toString().contains("无支出"));
+  assertTrue(n2.getContentDescription().toString().contains("退款 ¥5.00"));
+  assertTrue(n11.getContentDescription().toString().contains("12月"));
+
+  // 键盘选择首尾及下钻：年 -> 月 -> 日
+  assertTrue(yearPlot.onKeyDown(KeyEvent.KEYCODE_MOVE_HOME,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MOVE_HOME)));
+  assertEquals(0,yearPlot.selectedBar);
+  assertTrue(yearPlot.onKeyDown(KeyEvent.KEYCODE_MOVE_END,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MOVE_END)));
+  assertEquals(11,yearPlot.selectedBar);
+  yearPlot.selectBar(4); // 2026年5月
+  assertTrue(yearPlot.onKeyDown(KeyEvent.KEYCODE_ENTER,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER)));
+  frames(200);
+  assertEquals(Screen.MONTHLY,s.period);assertEquals("2026-05",s.ym());
+
+  StatsPanel.Plot monthPlot=find(s.col,StatsPanel.Plot.class,null);assertNotNull(monthPlot);
+  assertTrue(monthPlot.onKeyDown(KeyEvent.KEYCODE_MOVE_HOME,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MOVE_HOME)));
+  assertEquals(0,monthPlot.selectedBar);
+  assertTrue(monthPlot.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT)));
+  assertEquals(1,monthPlot.selectedBar); // 0 值日期
+  assertTrue(monthPlot.getContentDescription().toString().contains("无支出"));
+  assertTrue(monthPlot.onKeyDown(KeyEvent.KEYCODE_MOVE_END,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MOVE_END)));
+  assertEquals(30,monthPlot.selectedBar); // 5月31日
+  assertTrue(monthPlot.onKeyDown(KeyEvent.KEYCODE_ENTER,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER)));
+  frames(200);
+  assertEquals(Screen.DAILY,s.period);assertEquals("2026-05-31",s.fmt("yyyy-MM-dd",s.month.getTime()));
+
+  // 日视图选中柱子不出现无效“查看明细”入口
+  StatsPanel.Plot dayPlot=find(s.col,StatsPanel.Plot.class,null);assertNotNull(dayPlot);
+  dayPlot.selectBar(20);
+  assertFalse(dayPlot.info.getText().toString().contains("查看明细"));
+  assertFalse(dayPlot.info.isClickable());
+ }
+
+ @Test @Config(qualifiers="w320dp-h568dp-mdpi") public void f06TagContrastAndNarrowReimbursableRow()throws Exception{
+  try{
+   for(AppTheme.Spec spec:AppTheme.ALL){
+    AppTheme.set(s,spec.id);
+    assertSame(spec.palette,Screen.PALETTE);
+    for(int c:spec.palette){
+     int bg=AppTheme.tagBg(c),fg=AppTheme.tagText(c,bg);
+     double ratio=AppTheme.contrast(fg,bg);
+     assertTrue(spec.name+" contrast="+ratio,ratio>=4.5);
+    }
+    int mutedBg=AppTheme.tagBg(Screen.MUTED),mutedFg=AppTheme.tagText(Screen.MUTED,mutedBg);
+    assertTrue(spec.name+" muted contrast",AppTheme.contrast(mutedFg,mutedBg)>=4.5);
+   }
+   // 320dp 窄屏检查三级分类带报销与大金额不被挤掉
+   AppTheme.set(s,AppTheme.CYRENE);
+   s.db.insertLocal("ai3",new JSONObject().put("date",s.ym()+"-08").put("time","14:30")
+     .put("type","支出").put("category","学习科研/AI/ChatGPT").put("amount","1234.56").put("cents",123456)
+     .put("merchant","ChatGPT Pro · 年度订阅").put("note","ChatGPT Pro · 年度订阅").put("reimbursable",true));
+   s.db.includeReimbursable(true);
+   s.home(0);frames(200);
+   Screen.Transactions ad=(Screen.Transactions)s.currentAdapter;
+   View row=ad.getView(0,null,s.currentList);
+   int w=View.MeasureSpec.makeMeasureSpec(s.dp(288),View.MeasureSpec.EXACTLY);
+   row.measure(w,View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+   row.layout(0,0,row.getMeasuredWidth(),row.getMeasuredHeight());
+   Screen.Holder h=(Screen.Holder)row.getTag();
+   assertEquals(View.VISIBLE,h.claim.getVisibility());
+   assertTrue(h.claim.getWidth()>0);
+   assertTrue(h.side.getWidth()>0);
+   assertTrue(h.side.getRight()<=h.row.getWidth());
+   assertTrue(AppTheme.contrast(h.note.getCurrentTextColor(),AppTheme.tagBg(s.catColor("学习科研")))>=4.5);
+  }finally{AppTheme.set(s,AppTheme.QINGJIAN);}
+ }
+
+ @Test public void f07MultiSelectAnchorAndDockedBar()throws Exception{
+  String ym=s.ym();
+  android.database.sqlite.SQLiteDatabase sql=s.db.getWritableDatabase();
+  sql.beginTransaction();
+  try{
+   for(int i=0;i<80;i++){
+    int day=1+(i%28);
+    sample("b"+i,String.format(java.util.Locale.US,"%s-%02d",ym,day),"支出","餐饮",100+i,String.format(java.util.Locale.US,"%02d:%02d",i/60,i%60));
+   }
+   sql.setTransactionSuccessful();
+  }finally{sql.endTransaction();}
+  s.limit=80;s.draw();frames(200);
+  s.currentList.setSelectionFromTop(60,0);frames(120);
+  int beforePos=s.currentList.getFirstVisiblePosition();
+  assertTrue("Expected scrolled position >= 55, got "+beforePos,beforePos>=55);
+
+  // 长按进入多选：不跳回 0，且选择栏固定在列表外（selectionDock），不在滚动头 col 内
+  Screen.Entry target=s.currentAdapter.getItem(59);
+  s.enterSelection(target);frames(120);
+  assertTrue(s.selecting);
+  assertEquals(View.VISIBLE,s.selectionDock.getVisibility());
+  assertNotNull(text(s.selectionDock,"已选 1 笔"));
+  assertNull(text(s.col,"已选 1 笔"));
+  assertTrue(s.currentList.getFirstVisiblePosition()>=55);
+
+  // 全选与取消均保持当前滚动位置
+  tap(text(s.selectionDock,"全选"));frames(80);
+  assertEquals(80,s.selected.size());
+  assertTrue(s.currentList.getFirstVisiblePosition()>=55);
+  tap(text(s.selectionDock,"取消"));frames(80);
+  assertFalse(s.selecting);
+  assertEquals(View.GONE,s.selectionDock.getVisibility());
+  assertTrue(s.currentList.getFirstVisiblePosition()>=55);
+
+  // 删除锚点记录后，刷新仍停留在原位置附近，不回顶
+  int anchorIdx=s.currentList.getFirstVisiblePosition()-s.currentList.getHeaderViewsCount();
+  Screen.Entry anchorEntry=s.currentAdapter.getItem(anchorIdx);
+  s.enterSelection(anchorEntry);frames(80);
+  s.performBatchDelete();frames(200);
+  assertFalse(s.selecting);
+  assertTrue("After deleting anchor row, pos should stay near "+anchorIdx+" got "+s.currentList.getFirstVisiblePosition(),
+    s.currentList.getFirstVisiblePosition()>=50);
+
+  // 日历列表多选同样使用固定选择栏
+  s.home(Screen.CALENDAR);frames(160);
+  if(s.currentAdapter.getCount()>0){
+   s.enterSelection(s.currentAdapter.getItem(0));frames(80);
+   assertEquals(View.VISIBLE,s.selectionDock.getVisibility());
+   assertNotNull(text(s.selectionDock,"已选 1 笔"));
+   s.exitSelection();assertEquals(View.GONE,s.selectionDock.getVisibility());
+  }
+ }
+
+ @Test public void f08PreserveContextOnDateSwitch()throws Exception{
+  sample("apr","2026-04-05","支出","学习科研/AI/ChatGPT",14000,"10:00");
+  sample("may","2026-05-05","支出","学习科研/AI/ChatGPT",15000,"10:00");
+  sample("jun","2026-06-05","支出","学习科研/AI/Gemini",16000,"10:00");
+  sample("jul","2026-07-05","支出","餐饮/午饭",2500,"12:00");
+
+  s.month=s.calendarFor("2026-04-01");s.period=Screen.MONTHLY;s.statsIncome=false;s.home(1);
+  s.filter="学习科研";s.subFilter="AI";s.thirdFilter="ChatGPT";s.draw();frames(160);
+
+  // 4月 -> 5月：均有 学习科研 › AI › ChatGPT，保持完整路径
+  s.stepPeriod(1);frames(160);
+  assertEquals("2026-05",s.ym());
+  assertEquals("学习科研",s.filter);assertEquals("AI",s.subFilter);assertEquals("ChatGPT",s.thirdFilter);
+  assertEquals(15000,s.load().thirds.get("ChatGPT").longValue());
+
+  // 5月 -> 6月：缺 ChatGPT 但有 AI/Gemini，回退至最近有效父级 学习科研 › AI 并提示
+  s.stepPeriod(1);frames(160);
+  assertEquals("2026-06",s.ym());
+  assertEquals("学习科研",s.filter);assertEquals("AI",s.subFilter);assertEquals("",s.thirdFilter);
+  assertTrue(ShadowToast.getTextOfLatestToast().contains("ChatGPT"));
+  assertEquals(16000,s.load().parts.get("AI").longValue());
+
+  // 6月 -> 7月：缺学习科研，回退至总览并提示
+  s.stepPeriod(1);frames(160);
+  assertEquals("2026-07",s.ym());
+  assertEquals("",s.filter);assertEquals("",s.subFilter);assertEquals("",s.thirdFilter);
+  assertTrue(ShadowToast.getTextOfLatestToast().contains("学习科研"));
+  assertEquals(2500,s.load().gross);
+
+  // 明细页“仅当月”搜索换月保留关键词和收支方向；全时间搜索不受影响
+  s.month=s.calendarFor("2026-04-01");s.home(0);
+  s.query="ChatGPT";s.allTime=false;s.flow="all";s.draw();frames(120);
+  assertEquals(1,s.load().hits);
+  s.stepMonth(1);frames(120);
+  assertEquals("2026-05",s.ym());
+  assertEquals("ChatGPT",s.query);assertFalse(s.allTime);assertEquals("all",s.flow);
+  assertEquals(1,s.load().hits);
+  // 全时间搜索仍覆盖 4月+5月 共 2 笔
+  s.allTime=true;assertEquals(2,s.load().hits);
+ }
+
+ static java.util.Map<Integer,String> remoteClickActions(RemoteViews rv)throws Exception{
+  java.util.Map<Integer,String> map=new java.util.HashMap<>();
+  java.lang.reflect.Field f=RemoteViews.class.getDeclaredField("mActions");f.setAccessible(true);
+  java.util.List<?> actions=(java.util.List<?>)f.get(rv);
+  if(actions==null)return map;
+  for(Object act:actions){
+   if(!act.getClass().getSimpleName().contains("Click"))continue;
+   java.lang.reflect.Field vf=null;
+   for(Class<?> c=act.getClass();c!=null&&vf==null;c=c.getSuperclass()){
+    // Android 15's RemoteViews.Action stores the target in mViewId.
+    for(String idField:new String[]{"mViewId","viewId"}){
+     try{vf=c.getDeclaredField(idField);break;}catch(NoSuchFieldException ignored){}
+    }
+   }
+   if(vf==null)continue;
+   vf.setAccessible(true);int vid=vf.getInt(act);
+   PendingIntent pi=null;
+   for(java.lang.reflect.Field af:act.getClass().getDeclaredFields()){
+    af.setAccessible(true);Object val=af.get(act);
+    if(val instanceof PendingIntent){pi=(PendingIntent)val;break;}
+    if(val instanceof RemoteViews.RemoteResponse){
+     java.lang.reflect.Field pf=RemoteViews.RemoteResponse.class.getDeclaredField("mPendingIntent");
+     pf.setAccessible(true);pi=(PendingIntent)pf.get(val);break;
+    }
+   }
+   if(pi!=null)map.put(vid,Shadows.shadowOf(pi).getSavedIntent().getAction());
+  }
+  return map;
+ }
+
+ @Test public void f09TodayWidgetEmptyQuickEntryAndRestore()throws Exception{
+  String day="2026-05-20";
+  TodayWidget.Summary empty=new TodayWidget.Summary();empty.rank();
+  TodayWidget.Summary filled=new TodayWidget.Summary();
+  filled.add("支出","餐饮",2800,"12:10","面馆","");filled.rank();
+
+  int[][] sizes={{160,160},{320,150},{380,260}}; // 2x2, 4x2, 5x3
+  for(int[] sz:sizes){
+   // 空态：today_empty 单独绑定 QuickWidget.OUT，today_card 绑定 TodayWidget.OPEN
+   java.util.Map<Integer,String> emptyClicks=remoteClickActions(TodayWidget.render(s,empty,day,sz[0],sz[1],1,1));
+   assertEquals("size "+sz[0]+"x"+sz[1],TodayWidget.OPEN,emptyClicks.get(R.id.today_card));
+   assertEquals("size "+sz[0]+"x"+sz[1],QuickWidget.OUT,emptyClicks.get(R.id.today_empty));
+   if(sz[1]>=195)assertEquals(QuickWidget.OUT,emptyClicks.get(R.id.today_sub));
+
+   // 有账态：显式恢复 today_empty 与 today_sub 点击为 TodayWidget.OPEN，防止 RemoteViews 复用残留
+   java.util.Map<Integer,String> filledClicks=remoteClickActions(TodayWidget.render(s,filled,day,sz[0],sz[1],1,1));
+   assertEquals(TodayWidget.OPEN,filledClicks.get(R.id.today_card));
+   assertEquals(TodayWidget.OPEN,filledClicks.get(R.id.today_empty));
+   if(sz[1]>=195)assertEquals(TodayWidget.OPEN,filledClicks.get(R.id.today_sub));
+
+   // 再次清空：重新绑定为 QuickWidget.OUT
+   java.util.Map<Integer,String> emptyAgain=remoteClickActions(TodayWidget.render(s,empty,day,sz[0],sz[1],1,1));
+   assertEquals(QuickWidget.OUT,emptyAgain.get(R.id.today_empty));
+   if(sz[1]>=195)assertEquals(QuickWidget.OUT,emptyAgain.get(R.id.today_sub));
+  }
+
+  // 冷启动 QuickWidget.OUT 进入记一笔，已有修改草稿时仍受保护
+  Main cold=Robolectric.buildActivity(Main.class,new android.content.Intent(QuickWidget.OUT)).setup().get();
+  assertEquals(1,cold.addStep);assertEquals("支出",cold.addType);
+  cold.addStep=2;cold.addCat="餐饮";cold.addAmount="45";cold.draw();frames(120);
+  cold.onNewIntent(new android.content.Intent(QuickWidget.OUT));
+  assertNotNull(text(sheetView(),"当前账单还没保存"));
+ }
 }
