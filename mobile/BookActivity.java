@@ -71,16 +71,28 @@ abstract class BookActivity extends Screen{
  void settings(){
   updateSection();
   LinearLayout automatic=group("自动记账");
+  if(supportsScanReview()){
+   boolean enabled=PayReview.enabled(db),ready=PayAssist.connected;
+   LinearLayout line=layout(true);line.setPadding(pad,dp(12),pad,dp(10));
+   sourceLabel(line,"支付页自动识别","推荐");
+   line.addView(badge(!enabled?"已暂停":ready?"已开启":"待授权",enabled&&ready));space(line,8);
+   TextView page=chip(!enabled?"开启":ready?"暂停":"授权",v->{
+    if(enabled&&ready){db.prefs.edit().putBoolean(PayReview.PAGE,false).apply();draw();}
+    else PayReview.explain(m());
+   });
+   page.setContentDescription(page.getText()+"支付页自动识别");page.setMinHeight(dp(42));
+   line.addView(page);automatic.addView(line);fullDivider(automatic);
+  }
   boolean auth=getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(this,Listen.class));
   boolean active=db.prefs.getBoolean("active",false),live=active&&auth&&Listen.connected;
   LinearLayout header=layout(true);header.setPadding(pad,dp(12),pad,dp(10));
-  fill(header,label("支付通知识别",16,INK,true));
+  sourceLabel(header,"支付通知识别","可选");
   header.addView(badge(!active?"已暂停":!auth?"等待授权":live?"已连接":"等待连接",live));
   space(header,8);
   TextView control=chip(active&&auth?"暂停":active?"授权":"开启",v->{
    if(active&&auth){
     db.prefs.edit().putBoolean("active",false).apply();
-    PayReview.disarm(db);draw();
+    draw();
    }else confirmNotifyAccess(auth);
   });
   control.setMinHeight(dp(42));
@@ -110,13 +122,17 @@ abstract class BookActivity extends Screen{
   addCardDivider(appearance);
   settingsRow(appearance,"交互动效",v->openMotion());
  }
+ void sourceLabel(LinearLayout row,String title,String hint){
+  LinearLayout name=layout(false);name.addView(label(title,15,INK,true));
+  name.addView(label(hint,11,MUTED,false));fill(row,name);
+ }
  void confirmNotifyAccess(boolean auth){
   final Dialog[] dlg=new Dialog[1];
   LinearLayout root=layout(false);
   root.addView(sheetHeader("明细","允许处理支付通知？","可随时在系统设置撤销权限",v->dlg[0].dismiss()));
   LinearLayout body=layout(false);body.setPadding(dp(16),dp(2),dp(16),dp(16));
   LinearLayout info=layout(false);info.setBackground(box(SUBTLE,14));info.setPadding(dp(14),dp(12),dp(14),dp(12));
-  TextView msg=label("系统通知使用权可读取其他应用通知。青简只处理微信支付、支付宝和三星钱包通知，仅保存提取的交易字段。通知可能误判，请定期核对。",13,SUB,false);
+  TextView msg=label("系统通知使用权可读取其他应用通知。青简只处理微信支付、支付宝、云闪付和三星钱包等支付通知，仅保存提取的交易字段。通知可能误判，请定期核对。",13,SUB,false);
   msg.setLineSpacing(dp(4),1f);info.addView(msg);body.addView(info);
   space(body,14);
   LinearLayout btns=layout(true);

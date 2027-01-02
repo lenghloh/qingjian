@@ -96,15 +96,16 @@ abstract class LocalStore extends SQLiteOpenHelper{
  void deleteLocal(String id){getWritableDatabase().execSQL("DELETE FROM entries WHERE id=?",new Object[]{id});}
  // ---- 通知监听产生的自动记账（旧接口保留） ----
  void add(String id,long t,String channel,String[] fields,boolean manual)throws Exception{
+  if(fields==null||fields.length<3||cents(fields[0])<=0)return;
   String day=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date(t));
   String time=new SimpleDateFormat("HH:mm:ss",Locale.US).format(new Date(t));
   String merchant=fields[1]==null||fields[1].isEmpty()?channel:fields[1];
   String amount=fields[0]==null?"":fields[0];
   JSONObject o=new JSONObject().put("date",day).put("time",time).put("channel",channel).put("ref",id)
    .put("merchant",merchant).put("category",recognizedCategory(fields[2],false)).put("type","支出").put("amount",amount).put("cents",cents(amount)).put("note","").put("project","");
-  String state=amount.isEmpty()?"缺金额":"本机";
+  String state="本机";
   getWritableDatabase().execSQL("INSERT OR IGNORE INTO entries(id,stamp,data,state,day) VALUES(?,?,?,?,?)",new Object[]{id,t,o.toString(),state,day});
-  if(!amount.isEmpty())schedule();
+  schedule();
  }
  boolean hasMirrorRow(long id){
   return DatabaseUtils.longForQuery(getReadableDatabase(),"SELECT EXISTS(SELECT 1 FROM mirror WHERE id=?)",new String[]{Long.toString(id)})!=0;

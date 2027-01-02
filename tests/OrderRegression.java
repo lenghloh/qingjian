@@ -198,9 +198,10 @@ public class OrderRegression {
    int i=s.col.indexOfChild(text(s.col,group));assertTrue(i>prev);prev=i;
   }
   assertTrue(text(s.col,"直接入账").isSelected());
-  tap(text(s.col,"扫码先确认"));assertNotNull(text(sheetView(),"授权方式"));
-  tap(text(sheetView(),"取消"));assertFalse(s.db.prefs.getBoolean(PayReview.REVIEW,false));
-  s.db.prefs.edit().putBoolean(PayReview.REVIEW,true).apply();s.draw();
+  assertNotNull(text(s.col,"支付页自动识别"));assertNotNull(text(s.col,"支付通知识别"));
+  tap(text(s.col,"开启"));assertNotNull(text(sheetView(),"授权方式"));
+  tap(text(sheetView(),"取消"));assertFalse(PayReview.enabled(s.db));
+  tap(text(s.col,"先确认再入账"));assertTrue(s.db.prefs.getBoolean(PayReview.REVIEW,false));
   tap(text(s.col,"直接入账"));assertFalse(s.db.prefs.getBoolean(PayReview.REVIEW,false));
   tap((View)text(s.col,"支出统计包含可报销").getParent());assertTrue(s.db.includeReimbursable());
   for(int code:new int[]{91,9}){
@@ -540,22 +541,88 @@ public class OrderRegression {
  }
  @Test public void payTriggers(){
   assertNull(PayAssist.channel("other"));assertEquals("支付宝",PayAssist.channel("com.eg.android.AlipayGphone"));
-  assertTrue(PayAssist.entry("","扫一扫"));assertTrue(PayAssist.entry("","付款码"));
-  assertTrue(PayAssist.entry("com.tencent.mm.plugin.scanner.ui.BaseScanUI",""));
-  assertFalse(PayAssist.entry("","扫码登录"));assertFalse(PayAssist.entry("","向朋友发送付款码"));
-  long t=System.currentTimeMillis();Store d=s.db;
-  PayReview.arm(d,"微信支付",t);assertFalse(PayReview.armed(d,"微信支付",t));
-  d.prefs.edit().putBoolean("active",true).putBoolean("scanReview",true).apply();
-  PayReview.arm(d,"微信支付",t);
-  assertTrue(PayReview.armed(d,"微信支付",t+100));assertFalse(PayReview.armed(d,"支付宝",t+100));
-  assertFalse(PayReview.armed(d,"微信支付",t+180000));assertEquals(0,d.count("SELECT count(*) FROM entries"));
+  assertEquals("三星钱包",PayAssist.channel("com.samsung.android.spaymini"));
+  assertEquals("云闪付",PayAssist.channel("com.unionpay"));
+  assertTrue(PayAssist.blocked("com.tencent.mm.ui.chatting.ChattingUI"));
+  assertTrue(PayAssist.resultClass("WalletOrderInfoUI"));
+  assertFalse(PayReview.enabled(s.db));
+  assertTrue(PayAssist.repeat("微信支付","微信支付",44999));
+  assertFalse(PayAssist.repeat("微信支付","微信支付",45000));
+  assertFalse(PayAssist.allowShot(3,3,9000,1000));
+  assertFalse(PayAssist.allowShot(4,3,3999,1000));
+  assertTrue(PayAssist.allowShot(4,3,4000,1000));
+ }
+ @Test public void pageAmounts(){
+  String[] wx=PagePayParser.parse("微信支付",java.util.Arrays.asList("支付成功","¥25.00","瑞幸咖啡","立减 ¥3","余额 ¥999","积分 80","广告","¥999"));
+  assertArrayEquals(new String[]{"25.00","瑞幸咖啡","餐饮"},wx);
+  String[] ali=PagePayParser.parse("支付宝",java.util.Arrays.asList("付款成功","原价￥80","优惠","¥5","实付","75.00","收款方","地铁","红包抵扣￥1","完成"));
+  assertArrayEquals(new String[]{"75.00","地铁","交通"},ali);
+  String[] spay=PagePayParser.parse("三星钱包",java.util.Arrays.asList("交易成功","￥","32.50","商户名称：便利店","可用额度：¥1200"));
+  assertArrayEquals(new String[]{"32.50","便利店","购物"},spay);
+  assertEquals("",PagePayParser.parse("支付宝",java.util.Arrays.asList("付款完成","立减","￥8","余额 300元"))[0]);
+  assertEquals("13.00",PagePayParser.parse("云闪付",java.util.Arrays.asList("支付完成","支付给：咖啡店","付款金额：13.00元"))[0]);
+ }
+ @Test public void unsafePages(){
+  for(String bad:new String[]{"聊天","待支付","支付失败","账单明细列表","转账","红包","本月支出","验证码","收款码","退款成功","输入密码","确认付款","未支付","待付款","交易关闭"}){
+   assertNull(bad,PagePayParser.parse("微信支付",java.util.Arrays.asList(bad,"支付成功 ¥25","商户名称：咖啡店")));
+  }
+  assertNull(PagePayParser.parse("微信支付",java.util.Arrays.asList("小明说支付成功 ¥25","完成")));
+ }
+ @Test public void privateNodes(){
+  PayAssist svc=Robolectric.buildService(PayAssist.class).create().get();
+  android.view.accessibility.AccessibilityNodeInfo n=android.view.accessibility.AccessibilityNodeInfo.obtain();
+  n.setText("支付成功 ¥25");n.setVisibleToUser(false);
+  java.util.List<String> lines=new java.util.ArrayList<>();
+  assertTrue(svc.collect(n,lines,0,new int[]{10}));assertTrue(lines.isEmpty());
+  n.setVisibleToUser(true);n.setPassword(true);
+  assertFalse(svc.collect(n,lines,0,new int[]{10}));assertTrue(lines.isEmpty());
+  n.setPassword(false);n.setEditable(true);
+  assertFalse(svc.collect(n,lines,0,new int[]{10}));assertTrue(lines.isEmpty());
+  n.setEditable(false);n.setClassName("android.widget.TextView");
+  assertTrue(svc.collect(n,lines,0,new int[]{10}));assertEquals(1,lines.size());
+  svc.onServiceConnected();assertTrue(s.db.prefs.getBoolean("pageLive",false));
+  svc.onDestroy();assertFalse(s.db.prefs.getBoolean("pageLive",true));
+ }
+ @Test public void pageOnly()throws Exception{
+  Store d=s.db;long now=System.currentTimeMillis();
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean("active",false).apply();
+  String[] f=PagePayParser.parse("微信支付",java.util.Arrays.asList("支付成功","¥25","瑞幸咖啡"));
+  PayReview.accept(d,false,"ignore","微信支付",now,now,f);
+  assertNull(d.local("ignore"));
+  PayReview.accept(d,true,"direct","微信支付",now,now,f);
+  PayReview.accept(d,true,"repeat","微信支付",now,now,f);
+  assertEquals("餐饮",d.local("direct").getString("category"));
+  assertEquals(1,d.count("SELECT count(*) FROM entries"));assertEquals(0,PayReview.count(d));
+  d.add("empty",now,"银行",new String[]{"","","待分类"},false);assertNull(d.local("empty"));
+ }
+ @Test public void pageReviewBanner()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();
+  d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,true).putBoolean("active",false).apply();
+  s.home(0);String banner="有 1 笔自动识别账单待确认 · 去核对 ›";
+  assertNull(text(s.col,banner));
+  PayReview.accept(d,true,"page","支付宝",t,t,new String[]{"26","面馆","餐饮"});
+  frames(300);assertNull(d.local("page"));tap(text(s.col,banner));frames(250);
+  tap(text(sheetView(),"确认记账"));frames(250);
+  assertNull(text(s.col,banner));assertNotNull(d.local("page"));
+  PayReview.accept(d,true,"repeat","支付宝",t,t,new String[]{"26","面馆","餐饮"});
+  assertEquals(0,PayReview.count(d));
+ }
+ @Test public void sourceOrder()throws Exception{
+  Store d=s.db;long t=System.currentTimeMillis();int i=0;
+  for(boolean review:new boolean[]{false,true})for(boolean page:new boolean[]{true,false}){
+   d.prefs.edit().putBoolean(PayReview.PAGE,true).putBoolean(PayReview.REVIEW,review).putBoolean("active",true).apply();
+   String key="k"+(++i),amount=""+(10+i);
+   PayReview.accept(d,page,key,"支付宝",t,t,new String[]{amount,"","待分类"});
+   PayReview.accept(d,!page,key+"2","支付宝",t,t,new String[]{amount,"面馆","餐饮"});
+   PayReview.accept(d,page,key+"3","微信支付",t,t,new String[]{amount,"面馆","餐饮"});
+   JSONObject item=review?PayReview.get(d,key):d.local(key);
+   assertEquals("面馆",item.getString("merchant"));assertEquals("餐饮",item.getString("category"));
+  }
+  assertEquals(2,d.count("SELECT count(*) FROM entries"));assertEquals(2,PayReview.count(d));
  }
  @Test public void payServiceFlow()throws Exception{
   Store d=s.db;d.prefs.edit().putBoolean("active",true).putBoolean("scanReview",true).apply();
-  PayAssist svc=Robolectric.buildService(PayAssist.class).create().get();
-  android.view.accessibility.AccessibilityEvent e=android.view.accessibility.AccessibilityEvent.obtain(1);
-  e.setPackageName("com.eg.android.AlipayGphone");e.getText().add("收付款");svc.onAccessibilityEvent(e);
-  assertTrue(PayReview.armed(d,"支付宝",System.currentTimeMillis()));
+  Shadows.shadowOf(s.getApplication()).grantPermissions("android.permission.POST_NOTIFICATIONS");
   Listen service=Robolectric.buildService(Listen.class).create().get();
   Notification n=new Notification.Builder(s,"test").setContentTitle("支付宝").setContentText("支付成功 ¥29.90，商户：咖啡店").build();
   service.onNotificationPosted(new android.service.notification.StatusBarNotification("com.eg.android.AlipayGphone","com.eg.android.AlipayGphone",1,null,1000,1,0,n,android.os.Process.myUserHandle(),System.currentTimeMillis()));
@@ -569,8 +636,8 @@ public class OrderRegression {
  }
  @Test public void payConfirmOnce()throws Exception{
   Store d=s.db;long t=System.currentTimeMillis();d.prefs.edit().putBoolean("active",true).putBoolean("scanReview",true).apply();
-  PayReview.arm(d,"微信支付",t);String[] f=Parse.read("微信支付","付款成功 ¥12.30，商家：瑞幸咖啡");
-  PayReview.route(d,"one","微信支付",t,t,f);PayReview.route(d,"two","银行",t+100,t,f);
+  String[] f=Parse.read("微信支付","付款成功 ¥12.30，商家：瑞幸咖啡");
+  PayReview.accept(d,false,"one","微信支付",t,t,f);PayReview.accept(d,false,"two","银行",t+100,t,f);
   assertNull(d.local("one"));assertNull(PayReview.get(d,"two"));
   assertEquals(1230,PayReview.get(d,"one").getLong("cents"));
   assertTrue(PayReview.finish(d,"one",null,false));assertFalse(PayReview.finish(d,"one",null,false));
@@ -578,10 +645,9 @@ public class OrderRegression {
  }
  @Test public void paySkipAndUpdate()throws Exception{
   Store d=s.db;long t=System.currentTimeMillis();d.prefs.edit().putBoolean("active",true).putBoolean("scanReview",true).apply();
-  PayReview.arm(d,"支付宝",t);
-  PayReview.offer(d,"x","支付宝",t,t,new String[]{"","","待分类"});
+  PayReview.accept(d,false,"x","支付宝",t,t,new String[]{"","","待分类"});
   assertFalse(PayReview.finish(d,"x",null,false));
-  PayReview.offer(d,"y","支付宝",t+500,t,new String[]{"23","店铺","购物"});
+  PayReview.accept(d,false,"y","支付宝",t+500,t,new String[]{"23","店铺","购物"});
   assertEquals(2300,PayReview.get(d,"x").getLong("cents"));
   assertTrue(PayReview.finish(d,"x",null,true));assertNull(d.local("x"));assertNull(PayReview.get(d,"x"));
  }

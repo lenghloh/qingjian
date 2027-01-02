@@ -18,7 +18,7 @@ class Store extends LocalStore{
  synchronized void pauseSync(){
   String key=prefs.getString("pair","");
   if(key.isEmpty())return;
-  prefs.edit().putString("pausedPair",key).remove("pair").remove("msg").remove("detailMsg").remove("update").remove("updateRetry").apply();
+  prefs.edit().putString("pausedPair",key).remove("pair").remove("msg").remove("update").remove("updateRetry").apply();
   periodic();
   ctx.getSystemService(android.app.NotificationManager.class).cancel(9);
  }

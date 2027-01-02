@@ -1,6 +1,7 @@
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
- android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone"
- android:accessibilityEventTypes="typeViewClicked|typeWindowStateChanged"
- android:accessibilityFeedbackType="feedbackGeneric" android:notificationTimeout="0"
- android:canRetrieveWindowContent="false" android:canPerformGestures="false"
+ android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone,com.samsung.android.spay,com.samsung.android.spaymini,com.unionpay"
+ android:accessibilityEventTypes="typeViewClicked|typeWindowStateChanged|typeWindowContentChanged"
+ android:accessibilityFeedbackType="feedbackGeneric" android:notificationTimeout="150"
+ android:canRetrieveWindowContent="true" android:canTakeScreenshot="true"
+ android:accessibilityFlags="flagRetrieveInteractiveWindows" android:canPerformGestures="false"
  android:description="@string/pay_help"/>

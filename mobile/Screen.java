@@ -983,6 +983,16 @@ abstract class Screen extends Activity{
   root.addView(list,new LinearLayout.LayoutParams(-1,0,1));
   col=layout(false);
   if(tab==0){
+   if(query.isEmpty()&&!selecting&&m().supportsScanReview()){
+    long n=PayReview.count(db);
+    if(n>0){
+     TextView review=label("有 "+n+" 笔自动识别账单待确认 · 去核对 ›",13,GREEN,true);
+     review.setPadding(dp(14),dp(12),dp(14),dp(12));review.setGravity(Gravity.CENTER);
+     review.setBackground(pressFillBg(MINT,MINT_DEEP,16));
+     review.setOnClickListener(v->PayReview.list(m()));pressable(review);
+     col.addView(review,size(-1,-2));space(col,10);
+    }
+   }
    if(!query.isEmpty())SearchPanel.summary(this,a);else monthOverview(a);
   }else if(tab==CALENDAR){new CalendarPanel(this).calendarView(a);}else statsPanel.stats(a);
   if(selecting&&(tab==0||tab==CALENDAR)){col.addView(selectionBar(a));space(col,8);}

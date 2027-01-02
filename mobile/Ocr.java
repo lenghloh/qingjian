@@ -48,6 +48,14 @@ final class Ocr{
   int[] px=new int[nw*nh];dst.getPixels(px,0,nw,0,0,nw,nh);dst.recycle();
   synchronized(v){return v.tile(px,nw,nh,0,nh);}
  }
+ static synchronized String recognize(Context c,Bitmap bmp)throws Exception{
+  if(bmp==null||bmp.isRecycled())return "";
+  synchronized(LOCK){ensure(c);}
+  File d=dir(c);
+  try(Vision v=new Vision(new File(d,"det.onnx").getPath(),new File(d,"rec.onnx").getPath())){
+   return slice(v,bmp,0,bmp.getHeight());
+  }
+ }
  static synchronized String recognize(Context c,File file)throws Exception{
   BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
   BitmapFactory.decodeFile(file.getPath(),o);

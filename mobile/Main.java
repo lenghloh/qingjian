@@ -92,9 +92,11 @@ public class Main extends BookActivity{
   if(!isDestroyed()&&db.visible&&addStep==0&&tab==3&&!shotsPage&&!motionPage&&!busy)draw();
  };
  final SharedPreferences.OnSharedPreferenceChangeListener onChange=(prefs,name)->{
-  if(tab!=3||db==null||!db.visible||isDestroyed())return;
+  if(db==null||!db.visible||isDestroyed())return;
+  if("reviewChanged".equals(name)&&tab==0&&addStep==0&&!selecting){draw();return;}
+  if(tab!=3)return;
   boolean sync="pull".equals(name)||"msg".equals(name)||"syncFailed".equals(name);
-  boolean dashboard="ghReady".equals(name)||"ghStatus".equals(name)||"live".equals(name)||"reviewChanged".equals(name);
+  boolean dashboard="ghReady".equals(name)||"ghStatus".equals(name)||"pageLive".equals(name)||"live".equals(name)||"reviewChanged".equals(name);
   if(sync||dashboard&&!editionPage){
    View root=getWindow().getDecorView();root.removeCallbacks(refreshSettings);root.post(refreshSettings);
   }
@@ -164,8 +166,6 @@ public class Main extends BookActivity{
     db.prefs.getString("msg",last>0?"账单保存在手机，连接到电脑后自动同步。":"请在配对码生成后 24 小时内完成首次同步。");
   status=label(busy?"正在连接电脑…":hint,13,MUTED,false);
   status.setLineSpacing(dp(3),1);card.addView(status);
-  String detail=db.prefs.getString("detailMsg","");
-  if(linked&&!detail.isEmpty()){space(card,5);card.addView(label(detail,12,SPENT_TEXT,false));}
   space(card,14);
   LinearLayout buttons=layout(true);
   TextView primary=Sheet.control(this,linked?"立即同步":paused?"恢复同步":"扫码开启同步",true);
