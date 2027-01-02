@@ -449,9 +449,11 @@ public final class TodayWidget extends AppWidgetProvider {
  }
 
  static WidgetTheme.TodayPalette applyAppearance(RemoteViews v,Context c,int widgetId,int layoutKind){
+  AppTheme.apply(c);
   int trans=transparency(c,widgetId);
-  v.setInt(R.id.today_bg_img,"setImageAlpha",QuickWidget.alpha(trans));
   WidgetTheme.TodayPalette pal=WidgetTheme.today(c,trans,WidgetTheme.inkMode(c,false,widgetId));
+  v.setImageViewResource(R.id.today_bg_img,pal.bgRes);
+  v.setInt(R.id.today_bg_img,"setImageAlpha",QuickWidget.alpha(trans));
   v.setTextColor(R.id.today_title,pal.title);
   v.setTextColor(R.id.today_total,pal.total);
   v.setTextColor(R.id.today_empty,pal.empty);

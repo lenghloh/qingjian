@@ -21,7 +21,7 @@ import org.json.*;
 abstract class Screen extends Activity{
  Store db;LinearLayout col;TextView status;int pad;boolean busy;
  static final int CALENDAR=2;
- static final int TODAY_SPEND=0xffffc18a;
+ static int TODAY_SPEND=0xffffc18a;
  int tab=0,limit=40,lastScreenKey=-1;
  boolean motionPage,editionPage,shotsPage,shotsFromAdd;
  String filter="",query="",flow="out";
@@ -52,8 +52,10 @@ abstract class Screen extends Activity{
  // 记一笔
  boolean addReimbursable;
  int addStep=0;String addCat="",addType="支出",addAmount="0",addNoteText="";Calendar addDate=Calendar.getInstance();EditText addNote;TextView addAmountView;
- static final int INK=0xff122b27,SUB=0xff4b635e,MUTED=0xff566e69,GREEN=0xff0d6b5d,GREEN_DARK=0xff0a594d,MINT=0xffe4f4ee,MINT_DEEP=0xffd0ebe1,LIME=0xffd4fba8,BG=0xfff4f7f5,SUBTLE=0xffedf3f0,LINE=0xffe1ebe6,SPENT=0xffc85d2c,SPENT_TEXT=0xff9a4018,SPENT_BG=0xfffdf1ea,WHITE=Color.WHITE;
- static final int[] PALETTE={0xff0f8a76,0xff4c6ec9,0xffdf7a3b,0xffc95b84,0xff8162c4,0xff2f8db3,0xff799e44,0xffc9952b};
+ static int INK=0xff122b27,SUB=0xff4b635e,MUTED=0xff566e69,GREEN=0xff0d6b5d,GREEN_DARK=0xff0a594d,MINT=0xffe4f4ee,MINT_DEEP=0xffd0ebe1,LIME=0xffd4fba8,BG=0xfff4f7f5,SUBTLE=0xffedf3f0,LINE=0xffe1ebe6,SPENT=0xffc85d2c,SPENT_TEXT=0xff9a4018,SPENT_BG=0xfffdf1ea;
+ static int HERO_START=0xff0a463e,HERO_MID=0xff0d5b4f,HERO_END=0xff126c5d,HERO_SHADE=0x30012f29,HERO_SUB=0xffe0f3ec;
+ static final int WHITE=Color.WHITE;
+ static int[] PALETTE={0xff0f8a76,0xff4c6ec9,0xffdf7a3b,0xffc95b84,0xff8162c4,0xff2f8db3,0xff799e44,0xffc9952b};
  static final TimeInterpolator EASE_OUT=new PathInterpolator(0.2f,0f,0f,1f);
  boolean animEnabled(){return ValueAnimator.areAnimatorsEnabled();}
  int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -71,6 +73,7 @@ abstract class Screen extends Activity{
   g.setStroke(Math.max(1,dp(strokeDp)),stroke);return g;
  }
  Drawable ripple(Drawable content,int rippleColor,int radius){
+  rippleColor=AppTheme.adaptRipple(rippleColor);
   float r=dp(radius);float[] radii={r,r,r,r,r,r,r,r};
   ShapeDrawable mask=new ShapeDrawable(new RoundRectShape(radii,null,null));
   mask.getPaint().setColor(Color.WHITE);
@@ -81,7 +84,7 @@ abstract class Screen extends Activity{
  Drawable pressFillBg(int fill,int rippleColor,int radius){return ripple(box(fill,radius),rippleColor,radius);}
  void elevate(View v,float dpVal){
   v.setElevation(dp(dpVal));
-  if(Build.VERSION.SDK_INT>=28){v.setOutlineAmbientShadowColor(0x16122b27);v.setOutlineSpotShadowColor(0x22122b27);}
+  if(Build.VERSION.SDK_INT>=28){v.setOutlineAmbientShadowColor((INK&0x00ffffff)|0x16000000);v.setOutlineSpotShadowColor((INK&0x00ffffff)|0x22000000);}
  }
  void pressable(View v){
   v.setOnTouchListener((view,ev)->{
@@ -119,8 +122,8 @@ abstract class Screen extends Activity{
    if(b.isEmpty())return;
    edge.set(area);edge.inset(.5f,.5f);
    clip.addRoundRect(area,rad,rad,Path.Direction.CW);
-   base=new LinearGradient(b.left,b.top,b.right,b.bottom,new int[]{0xff0a463e,0xff0d5b4f,0xff126c5d},new float[]{0f,0.52f,1f},Shader.TileMode.CLAMP);
-   shade=new RadialGradient(b.left+b.width()*.88f,b.top+b.height()*.06f,Math.max(b.width()*.58f,1f),0x30012f29,0x00012f29,Shader.TileMode.CLAMP);
+   base=new LinearGradient(b.left,b.top,b.right,b.bottom,new int[]{HERO_START,HERO_MID,HERO_END},new float[]{0f,0.52f,1f},Shader.TileMode.CLAMP);
+   shade=new RadialGradient(b.left+b.width()*.88f,b.top+b.height()*.06f,Math.max(b.width()*.58f,1f),HERO_SHADE,HERO_SHADE&0x00ffffff,Shader.TileMode.CLAMP);
    light=new RadialGradient(b.left+b.width()*.08f,b.top+b.height()*.98f,Math.max(b.width()*.48f,1f),0x14ffffff,0x00ffffff,Shader.TileMode.CLAMP);
   }
   public void draw(Canvas c){
@@ -919,7 +922,7 @@ abstract class Screen extends Activity{
    LinearLayout hTop=layout(true);
    String currentDay=fmt("yyyy-MM-dd",new Date());
    String monthName=currentDay.startsWith(ym()+"-")?"本月":fmt("M月",month.getTime());
-   fill(hTop,label(monthName+"总支出",13,0xffe0f3ec,true));
+   fill(hTop,label(monthName+"总支出",13,HERO_SUB,true));
    hTop.addView(label("今日支出",13,TODAY_SPEND,true));
    hero.addView(hTop);space(hero,6);
    LinearLayout sums=layout(true);sums.setBaselineAligned(false);
@@ -931,13 +934,13 @@ abstract class Screen extends Activity{
    today.setOnClickListener(v->{month=Calendar.getInstance();period=DAILY;statsIncome=false;home(1);});
    sums.addView(today,new LinearLayout.LayoutParams(0,dp(46),1));
    hero.addView(sums);
-   if(a.refund>0)hero.addView(num(label("退款 "+money(a.refund)+"    净支出 "+money(a.cost),12,0xffe0f3ec,false)));
+   if(a.refund>0)hero.addView(num(label("退款 "+money(a.refund)+"    净支出 "+money(a.cost),12,HERO_SUB,false)));
    space(hero,10);LinearLayout strip=layout(true);
    for(int i=0;i<2;i++){
     if(i==1)space(strip,10);
     LinearLayout part=layout(false);part.setPadding(dp(13),dp(10),dp(12),dp(10));
     part.setBackground(strokeBox(0x17ffffff,0x1effffff,1f,14));
-    part.addView(label(monthName+(i==0?"收入":"结余"),11,0xffe0f3ec,false));space(part,4);
+    part.addView(label(monthName+(i==0?"收入":"结余"),11,HERO_SUB,false));space(part,4);
     TextView val=num(label(money(i==0?a.earn:a.earn-a.cost),16,i==0?WHITE:LIME,true));fit(val);part.addView(val);fill(strip,part);
    }
    hero.addView(strip);Budget.attach(this,hero,a.cost);col.addView(hero);

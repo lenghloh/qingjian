@@ -74,7 +74,7 @@ final class CalendarPanel {
   LinearLayout totals=ui.layout(true);
   for(int i=0;i<2;i++){
    LinearLayout tile=ui.layout(false);tile.setPadding(ui.dp(14),ui.dp(12),ui.dp(12),ui.dp(12));
-   tile.setBackground(ui.strokeBox(i==0?SPENT_BG:MINT,i==0?0xfff3d8c6:0xffcce5db,1f,16));
+   tile.setBackground(ui.strokeBox(i==0?SPENT_BG:MINT,i==0?0xfff3d8c6:MINT_DEEP,1f,16));
    tile.addView(ui.label(i==0?"净支出":"收入",12,i==0?SPENT_TEXT:GREEN,true));ui.space(tile,4);
    TextView amount=ui.num(ui.label(ui.money(i==0?book.net[d]:book.income[d]),18,i==0?INK:GREEN,true));
    amount.setSingleLine();amount.setAutoSizeTextTypeUniformWithConfiguration(10,18,1,2);tile.addView(amount,ui.size(-1,ui.dp(25)));

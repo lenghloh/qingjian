@@ -228,7 +228,7 @@ final class StatsPanel {
       c.drawRoundRect(x-step*.49f,topPad,x+step*.49f,zero,ui.dp(3),ui.dp(3),p);
       p.setColor(ui.statsIncome?GREEN:SPENT);c.drawCircle(x,zero,ui.dp(2),p);
      }
-     p.setColor(ui.statsIncome?(focus?GREEN:0xff8fcbb7):(focus?SPENT:0xfff3bba3));
+     p.setColor(ui.statsIncome?(focus?GREEN:Icons.blend(GREEN,WHITE,0.56f)):(focus?SPENT:0xfff3bba3));
      if(a.days[i]!=0){
       float barTop=Math.min(y,zero),barBot=Math.max(y,zero);
       if(barBot-barTop<ui.dp(3)&&progress>0.2f)barTop=barBot-ui.dp(3);

@@ -9,12 +9,15 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
 
-// 零权限读取系统壁纸色板，结合当前小组件底色与透明度按 WCAG 对比度自动匹配浅色/深色文字方案
+// 零权限读取系统壁纸色板，结合当前主题、小组件底色与透明度按 WCAG 对比度自动匹配浅色/深色文字方案
 final class WidgetTheme {
  static final int MODE_AUTO=0, MODE_LIGHT=1, MODE_DARK=2;
  static final int TODAY_CARD_BASE=0xff0e5d51;
+ static final int TODAY_CARD_CYRENE=0xff6e4188;
  static final int QUICK_OUT_BASE=0xfffff0e6;
  static final int QUICK_IN_BASE=0xffdbf5eb;
+ static final int QUICK_OUT_CYRENE=0xffffebf1;
+ static final int QUICK_IN_CYRENE=0xffeaf2ff;
  static final int DARK_INK=0xff0f2623;
 
  static final class WallInfo {
@@ -25,7 +28,6 @@ final class WidgetTheme {
    this.primary=primary;this.secondary=secondary;this.tertiary=tertiary;
    this.lightWallpaper=lightWallpaper;this.detected=detected;
   }
-  // 计算用于对比度合成的代表性壁纸背景色：兼顾系统官方 HINT_SUPPORTS_DARK_TEXT 信号与实际主色
   int representativeBg(){
    int avg=blendOver(primary,secondary,0.72f);
    double lum=relLum(avg);
@@ -36,12 +38,28 @@ final class WidgetTheme {
  }
 
  static final class TodayPalette {
-  final boolean darkInk;
+  final boolean darkInk, cyrene;
+  final int bgRes;
   final int title,total,chipText,chipBgRes,sub,section,count,txTitle,txMeta,txOut,txIn,empty,divider;
   final int trackBg,trackStroke,trackHint,ringTrack,ringPct,ringLbl,ringSingle,ringCheck;
-  TodayPalette(boolean darkInk){
-   this.darkInk=darkInk;
-   if(darkInk){
+  TodayPalette(boolean darkInk,boolean cyrene){
+   this.darkInk=darkInk;this.cyrene=cyrene;
+   bgRes=cyrene?R.drawable.today_bg_cyrene:R.drawable.today_bg;
+   if(cyrene&&darkInk){
+    title=0xff6a3c85; total=0xff261b36; chipText=0xff6a3c85; chipBgRes=R.drawable.today_chip_cyrene_dark;
+    sub=0xff7e4998; section=0xff4c3363; count=0xff634d7a;
+    txTitle=0xff261b36; txMeta=0xff5a486e; txOut=0xff261b36; txIn=0xff7e4998;
+    empty=0xff5a486e; divider=0x287e4998;
+    trackBg=0x1a7e4998; trackStroke=0x2a7e4998; trackHint=0xff523b68;
+    ringTrack=0x247e4998; ringPct=0xff6a3c85; ringLbl=0xff523b68; ringSingle=0xff261b36; ringCheck=0xff7e4998;
+   }else if(cyrene){
+    title=0xfff4dcf6; total=Color.WHITE; chipText=0xfff7e6fa; chipBgRes=R.drawable.today_chip;
+    sub=0xffd6f2ff; section=0xffeed6f2; count=0xffd9bee0;
+    txTitle=Color.WHITE; txMeta=0xffdec4e4; txOut=Color.WHITE; txIn=0xffd6f2ff;
+    empty=0xffecd6f0; divider=0x28ffffff;
+    trackBg=0x1effffff; trackStroke=0x28ffffff; trackHint=0xffeed6f2;
+    ringTrack=0x28ffffff; ringPct=0xffd6f2ff; ringLbl=0xfff4dcf6; ringSingle=Color.WHITE; ringCheck=0xffd6f2ff;
+   }else if(darkInk){
     title=0xff0b5549; total=0xff0f2623; chipText=0xff0b5549; chipBgRes=R.drawable.today_chip_dark;
     sub=0xff0a6153; section=0xff1f4741; count=0xff3a5e58;
     txTitle=0xff102623; txMeta=0xff3c5c56; txOut=0xff102623; txIn=0xff0b6b5b;
@@ -60,14 +78,24 @@ final class WidgetTheme {
  }
 
  static final class QuickPalette {
-  final boolean outDark,inDark;
+  final boolean outDark,inDark,cyrene;
+  final int outBgRes,inBgRes;
   final int outText,outIcon,inText,inIcon;
-  QuickPalette(boolean outDark,boolean inDark){
-   this.outDark=outDark; this.inDark=inDark;
-   outText=outDark?0xff9e3e19:0xfffff4ee;
-   outIcon=outDark?0xffc45327:0xffffd6bf;
-   inText=inDark?0xff065c4a:0xffebfff8;
-   inIcon=inDark?0xff0a7861:0xff9ff5d8;
+  QuickPalette(boolean outDark,boolean inDark,boolean cyrene){
+   this.outDark=outDark; this.inDark=inDark; this.cyrene=cyrene;
+   outBgRes=cyrene?R.drawable.quick_expense_cyrene:R.drawable.quick_expense;
+   inBgRes=cyrene?R.drawable.quick_income_cyrene:R.drawable.quick_income;
+   if(cyrene){
+    outText=outDark?0xffa33a5a:0xffffeef4;
+    outIcon=outDark?0xffc74d72:0xffffcce0;
+    inText=inDark?0xff3b5598:0xffedf4ff;
+    inIcon=inDark?0xff4d6cc0:0xffc2dbff;
+   }else{
+    outText=outDark?0xff9e3e19:0xfffff4ee;
+    outIcon=outDark?0xffc45327:0xffffd6bf;
+    inText=inDark?0xff065c4a:0xffebfff8;
+    inIcon=inDark?0xff0a7861:0xff9ff5d8;
+   }
   }
  }
 
@@ -103,7 +131,9 @@ final class WidgetTheme {
   }catch(Throwable ignored){}
   boolean night=(c.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
   if(night)return new WallInfo(0xff18222d,0xff243445,0xff121922,false,false);
-  return new WallInfo(0xffc8dfd6,0xffdbe9df,0xffedf3ec,true,false);
+  return AppTheme.isCyrene(c)
+   ?new WallInfo(0xffe9d8ee,0xfff2e4f0,0xffe4eef9,true,false)
+   :new WallInfo(0xffc8dfd6,0xffdbe9df,0xffedf3ec,true,false);
  }
 
  static double weightedLum(int p,int s,int t){
@@ -114,7 +144,7 @@ final class WidgetTheme {
   double r=linearize(((color>>16)&0xff)/255.0);
   double g=linearize(((color>>8)&0xff)/255.0);
   double b=linearize((color&0xff)/255.0);
-  return 0.2126*r+0.7152*g+0.0722*b;
+  return 0.2126*r+0.7152*g+0.7152*0+0.0722*b;
  }
 
  static double linearize(double v){
@@ -146,21 +176,25 @@ final class WidgetTheme {
  }
 
  static TodayPalette today(Context c,int transparency,int mode){
-  return today(readWallpaper(c),transparency,mode);
+  return today(readWallpaper(c),transparency,mode,AppTheme.isCyrene(c));
  }
 
- static TodayPalette today(WallInfo wall,int transparency,int mode){
-  return new TodayPalette(useDarkInk(wall,TODAY_CARD_BASE,transparency,mode));
+ static TodayPalette today(WallInfo wall,int transparency,int mode,boolean cyrene){
+  int base=cyrene?TODAY_CARD_CYRENE:TODAY_CARD_BASE;
+  return new TodayPalette(useDarkInk(wall,base,transparency,mode),cyrene);
  }
 
  static QuickPalette quick(Context c,int transparency,int mode){
-  return quick(readWallpaper(c),transparency,mode);
+  return quick(readWallpaper(c),transparency,mode,AppTheme.isCyrene(c));
  }
 
- static QuickPalette quick(WallInfo wall,int transparency,int mode){
+ static QuickPalette quick(WallInfo wall,int transparency,int mode,boolean cyrene){
+  int outBase=cyrene?QUICK_OUT_CYRENE:QUICK_OUT_BASE;
+  int inBase=cyrene?QUICK_IN_CYRENE:QUICK_IN_BASE;
   return new QuickPalette(
-   useDarkInk(wall,QUICK_OUT_BASE,transparency,mode),
-   useDarkInk(wall,QUICK_IN_BASE,transparency,mode)
+   useDarkInk(wall,outBase,transparency,mode),
+   useDarkInk(wall,inBase,transparency,mode),
+   cyrene
   );
  }
 }

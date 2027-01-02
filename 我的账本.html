@@ -80,6 +80,52 @@
 
   /* Motion curves */
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --hero-bg: linear-gradient(135deg, #0a463e 0%, #0d5b4f 52%, #126c5d 100%);
+  --hero-glow: radial-gradient(460px 260px at 88% -20%, rgba(212, 251, 168, 0.14), transparent 70%), radial-gradient(360px 240px at -6% 110%, rgba(255, 255, 255, 0.06), transparent 65%);
+  --page-glow: radial-gradient(900px 420px at 14% -8%, rgba(18, 108, 93, 0.055), transparent 65%), radial-gradient(760px 380px at 88% 4%, rgba(145, 198, 172, 0.08), transparent 60%);
+}
+
+/* 昔涟（Cyrene · 崩坏：星穹铁道）主题配色 */
+html[data-theme="cyrene"] {
+  --sage-50: #faf6fb;
+  --sage-100: #f3ecf5;
+  --sage-200: #eadfec;
+  --sage-300: #e8dceb;
+  --sage-500: #9582a8;
+  --sage-600: #66537c;
+  --sage-700: #56456b;
+  --sage-950: #261b36;
+
+  --jade-100: #f6e9f5;
+  --jade-200: #ead2ea;
+  --jade-600: #8c4b86;
+  --jade-700: #7e4998;
+  --jade-800: #62357a;
+  --jade-900: #4a2c66;
+  --lime-200: #d6f2ff;
+
+  --terra-100: #fff0ec;
+  --terra-600: #c85a42;
+  --terra-800: #a33a28;
+
+  --accent-text: #62357a;
+  --income-text: #3b5598;
+  --income-bg: #eaf2ff;
+  --shadow-card:
+    0 0 0 1px rgba(38, 27, 54, 0.055),
+    0 1px 2px -1px rgba(38, 27, 54, 0.05),
+    0 4px 12px -2px rgba(74, 44, 102, 0.05);
+  --shadow-card-hover:
+    0 0 0 1px rgba(126, 73, 152, 0.14),
+    0 2px 4px -1px rgba(38, 27, 54, 0.06),
+    0 8px 20px -4px rgba(110, 65, 136, 0.09);
+  --shadow-hero:
+    0 0 0 1px rgba(74, 44, 102, 0.16),
+    0 10px 26px -8px rgba(74, 44, 102, 0.32),
+    0 2px 6px -1px rgba(110, 65, 136, 0.16);
+  --hero-bg: linear-gradient(135deg, #4a2c66 0%, #6e4188 52%, #8c4b86 100%);
+  --hero-glow: radial-gradient(460px 260px at 88% -20%, rgba(214, 242, 255, 0.22), transparent 70%), radial-gradient(360px 240px at -6% 110%, rgba(255, 224, 240, 0.12), transparent 65%);
+  --page-glow: radial-gradient(900px 420px at 14% -8%, rgba(168, 100, 156, 0.09), transparent 65%), radial-gradient(760px 380px at 88% 4%, rgba(140, 188, 242, 0.11), transparent 60%);
 }
 
 *, *::before, *::after {
@@ -97,9 +143,7 @@ body {
   margin: 0;
   min-height: 100dvh;
   background-color: var(--bg-page);
-  background-image:
-    radial-gradient(900px 420px at 14% -8%, rgba(18, 108, 93, 0.055), transparent 65%),
-    radial-gradient(760px 380px at 88% 4%, rgba(145, 198, 172, 0.08), transparent 60%);
+  background-image: var(--page-glow);
   color: var(--text-primary);
   font-family: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   font-size: 0.9375rem;
@@ -343,7 +387,7 @@ select:focus-visible,
   border-radius: var(--radius-hero);
   padding: 28px 32px;
   color: #ffffff;
-  background: linear-gradient(135deg, #0a463e 0%, #0d5b4f 52%, #126c5d 100%);
+  background: var(--hero-bg);
   box-shadow: var(--shadow-hero);
   border: 1px solid rgba(255, 255, 255, 0.08);
   display: grid;
@@ -357,9 +401,7 @@ select:focus-visible,
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background:
-    radial-gradient(460px 260px at 88% -20%, rgba(212, 251, 168, 0.14), transparent 70%),
-    radial-gradient(360px 240px at -6% 110%, rgba(255, 255, 255, 0.06), transparent 65%);
+  background: var(--hero-glow);
 }
 
 .hero > * {
@@ -1301,6 +1343,10 @@ h2 {
         <input id="includeReimbursable" type="checkbox" aria-label="计入可报销支出">
         <span>排除可报销</span><span>含可报销</span>
       </label>
+      <button id="themeBtn" type="button" class="btn-surface" aria-label="切换主题配色">
+        <span id="themeDot" style="width:10px;height:10px;border-radius:50%;background:var(--accent-solid);display:inline-block;"></span>
+        <span id="themeLabel">青简青玉</span>
+      </button>
       <button id="exportBtn" type="button" class="btn-surface">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 4v11m0 0l-4-4m4 4l4-4M4 17v1.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V17"/>
@@ -1766,6 +1812,18 @@ function refresh() {
     s.remove()
   }
   document.body.append(s)
+}
+
+const applyWebTheme = t => {
+  const cyrene = t === 'cyrene'
+  document.documentElement.dataset.theme = cyrene ? 'cyrene' : 'qingjian'
+  $('themeLabel').textContent = cyrene ? '昔涟' : '青简青玉'
+  try { localStorage.setItem('qingjian_theme', cyrene ? 'cyrene' : 'qingjian') } catch {}
+}
+try { applyWebTheme(localStorage.getItem('qingjian_theme') || 'qingjian') } catch { applyWebTheme('qingjian') }
+$('themeBtn').onclick = () => {
+  applyWebTheme(document.documentElement.dataset.theme === 'cyrene' ? 'qingjian' : 'cyrene')
+  render()
 }
 
 try { $('includeReimbursable').checked = localStorage.getItem('includeReimbursable') === 'true' } catch {}

@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.qingjian.book" android:versionCode="61" android:versionName="1.3.33">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.qingjian.book" android:versionCode="62" android:versionName="1.3.34">
 <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="35"/>
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -31,3 +31,5 @@
 <service android:name=".Sync" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
 <provider android:name=".ApkProvider" android:authorities="cn.qingjian.book.updates" android:exported="false" android:grantUriPermissions="true"/>
 </application></manifest>
+
+

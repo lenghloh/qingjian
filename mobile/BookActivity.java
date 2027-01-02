@@ -23,9 +23,10 @@ abstract class BookActivity extends Screen{
  abstract void editionRow(LinearLayout card);
  abstract void autoSend();
  void updateSection(){}
+ void onThemeChanged(){}
  String deletionWarning(boolean single){return "删除后不可恢复。";}
  protected void onCreate(Bundle b){
-  super.onCreate(b);db=Store.get(this);pad=(int)(16*getResources().getDisplayMetrics().density);
+  super.onCreate(b);db=Store.get(this);AppTheme.apply(this);pad=(int)(16*getResources().getDisplayMetrics().density);
   if(b==null)receiveIntent();
  }
  void receiveIntent(){
@@ -40,7 +41,7 @@ abstract class BookActivity extends Screen{
  protected void onStop(){db.hiddenAt=SystemClock.elapsedRealtime();db.visible=false;super.onStop();}
  protected void onDestroy(){hideOcrLoading();super.onDestroy();}
  protected void onResume(){
-  super.onResume();draw();
+  super.onResume();AppTheme.apply(this);draw();
   if(pendingText!=null){String t=pendingText;pendingText=null;if(!t.trim().isEmpty())parseText(t);}
  }
  protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receiveIntent();}
@@ -74,6 +75,8 @@ abstract class BookActivity extends Screen{
 
   space(col,16);txt("账单管理",17);
   LinearLayout card=layout(false);card.setBackground(cardBg(18));elevate(card,1.5f);
+  settingsRowBadge(card,"主题配色",AppTheme.labelOf(this),AppTheme.isCyrene(this),v->AppTheme.picker(this));
+  addCardDivider(card);
   settingsRow(card,"月度预算",v->Budget.edit(this));
   addCardDivider(card);
   settingsRow(card,"导出账单到手机",v->chooseExport());

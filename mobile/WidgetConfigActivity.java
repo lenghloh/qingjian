@@ -27,6 +27,7 @@ public final class WidgetConfigActivity extends Activity {
   GradientDrawable g=new GradientDrawable();g.setColor(col);g.setCornerRadius(dp(rad));g.setStroke(Math.max(1,dp(strokeDp)),stroke);return g;
  }
  Drawable ripple(Drawable d,int col,int rad){
+  col=AppTheme.adaptRipple(col);
   float r=dp(rad);float[] rs={r,r,r,r,r,r,r,r};
   ShapeDrawable mask=new ShapeDrawable(new RoundRectShape(rs,null,null));mask.getPaint().setColor(Color.WHITE);
   return new RippleDrawable(ColorStateList.valueOf(col),d,mask);
@@ -83,6 +84,7 @@ public final class WidgetConfigActivity extends Activity {
 
  @Override protected void onCreate(Bundle b){
   super.onCreate(b);
+  AppTheme.apply(this);
   setResult(RESULT_CANCELED);
   widgetId=getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,AppWidgetManager.INVALID_APPWIDGET_ID);
   if(widgetId==AppWidgetManager.INVALID_APPWIDGET_ID){finish();return;}
@@ -91,6 +93,7 @@ public final class WidgetConfigActivity extends Activity {
   transparency=isQuick?QuickWidget.transparency(this,widgetId):TodayWidget.transparency(this,widgetId);
   inkMode=WidgetTheme.inkMode(this,isQuick,widgetId);
   wall=WidgetTheme.readWallpaper(this);
+  final boolean cyrene=AppTheme.isCyrene(this);
 
   getWindow().setStatusBarColor(Screen.BG);
   getWindow().setNavigationBarColor(Screen.WHITE);
@@ -128,8 +131,8 @@ public final class WidgetConfigActivity extends Activity {
   final View[] bgLayers;
   if(isQuick){
    LinearLayout qWrap=row();qWrap.setPadding(dp(18),dp(34),dp(18),dp(20));
-   final ImageView bgOut=new ImageView(this);bgOut.setScaleType(ImageView.ScaleType.FIT_XY);bgOut.setImageResource(R.drawable.quick_expense);
-   final ImageView bgIn=new ImageView(this);bgIn.setScaleType(ImageView.ScaleType.FIT_XY);bgIn.setImageResource(R.drawable.quick_income);
+   final ImageView bgOut=new ImageView(this);bgOut.setScaleType(ImageView.ScaleType.FIT_XY);bgOut.setImageResource(cyrene?R.drawable.quick_expense_cyrene:R.drawable.quick_expense);
+   final ImageView bgIn=new ImageView(this);bgIn.setScaleType(ImageView.ScaleType.FIT_XY);bgIn.setImageResource(cyrene?R.drawable.quick_income_cyrene:R.drawable.quick_income);
    FrameLayout outBox=new FrameLayout(this);outBox.addView(bgOut,new FrameLayout.LayoutParams(-1,-1));
    LinearLayout outC=col();outC.setGravity(Gravity.CENTER);
    final ImageView a1=new ImageView(this);a1.setImageResource(R.drawable.arrow_expense);outC.addView(a1,new LinearLayout.LayoutParams(dp(24),dp(24)));
@@ -149,13 +152,13 @@ public final class WidgetConfigActivity extends Activity {
    stage.addView(qWrap,lp);
    bgLayers=new View[]{bgOut,bgIn};
    syncColors[0]=()->{
-    WidgetTheme.QuickPalette pal=WidgetTheme.quick(wall,transparency,inkMode);
+    WidgetTheme.QuickPalette pal=WidgetTheme.quick(wall,transparency,inkMode,cyrene);
     t1.setTextColor(pal.outText);a1.setColorFilter(pal.outIcon);
     t2.setTextColor(pal.inText);a2.setColorFilter(pal.inIcon);
    };
   }else{
    FrameLayout card=new FrameLayout(this);
-   final ImageView bg=new ImageView(this);bg.setScaleType(ImageView.ScaleType.FIT_XY);bg.setImageResource(R.drawable.today_bg);
+   final ImageView bg=new ImageView(this);bg.setScaleType(ImageView.ScaleType.FIT_XY);bg.setImageResource(cyrene?R.drawable.today_bg_cyrene:R.drawable.today_bg);
    card.addView(bg,new FrameLayout.LayoutParams(-1,-1));
    LinearLayout inner=col();inner.setPadding(dp(15),dp(12),dp(15),dp(12));
    LinearLayout hLine=row();
@@ -189,7 +192,7 @@ public final class WidgetConfigActivity extends Activity {
    stage.addView(card,lp);
    bgLayers=new View[]{bg};
    syncColors[0]=()->{
-    WidgetTheme.TodayPalette pal=WidgetTheme.today(wall,transparency,inkMode);
+    WidgetTheme.TodayPalette pal=WidgetTheme.today(wall,transparency,inkMode,cyrene);
     l1.setTextColor(pal.title);l2.setTextColor(pal.total);
     l3.setTextColor(pal.chipText);l3.setBackground(getDrawable(pal.chipBgRes));
     for(TextView tv:txTitles)tv.setTextColor(pal.txTitle);
@@ -229,7 +232,7 @@ public final class WidgetConfigActivity extends Activity {
     modeBtns[i].setBackground(on?ripple(box(Screen.GREEN,99),0x30ffffff,99):ripple(box(Screen.SUBTLE,99),0x180d6b5d,99));
    }
    if(inkMode==WidgetTheme.MODE_AUTO){
-    boolean dark=isQuick?WidgetTheme.quick(wall,transparency,inkMode).outDark:WidgetTheme.today(wall,transparency,inkMode).darkInk;
+    boolean dark=isQuick?WidgetTheme.quick(wall,transparency,inkMode,cyrene).outDark:WidgetTheme.today(wall,transparency,inkMode,cyrene).darkInk;
     inkHint.setText("当前自动匹配为"+(dark?"深色文字":"浅色文字")+"（结合壁纸明暗与透明度实时计算）。若壁纸局部反色，可手动固定。");
    }else if(inkMode==WidgetTheme.MODE_LIGHT){
     inkHint.setText("已固定为浅色文字，适合摆放在深色壁纸或暗色区域。");

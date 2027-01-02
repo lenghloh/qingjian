@@ -20,12 +20,15 @@ public final class QuickWidget extends AppWidgetProvider {
   return widgetId!=AppWidgetManager.INVALID_APPWIDGET_ID?p.getInt("quickTransparency."+widgetId,def):def;
  }
  static void updateOne(Context c,AppWidgetManager manager,int id){
+  AppTheme.apply(c);
   RemoteViews views=new RemoteViews(c.getPackageName(),R.layout.quick_entry);
   int t=transparency(c,id);
   int alpha=alpha(t);
+  WidgetTheme.QuickPalette pal=WidgetTheme.quick(c,t,WidgetTheme.inkMode(c,true,id));
+  views.setImageViewResource(R.id.expense_bg,pal.outBgRes);
+  views.setImageViewResource(R.id.income_bg,pal.inBgRes);
   views.setInt(R.id.expense_bg,"setImageAlpha",alpha);
   views.setInt(R.id.income_bg,"setImageAlpha",alpha);
-  WidgetTheme.QuickPalette pal=WidgetTheme.quick(c,t,WidgetTheme.inkMode(c,true,id));
   views.setTextColor(R.id.expense_label,pal.outText);
   views.setInt(R.id.expense_icon,"setColorFilter",pal.outIcon);
   views.setTextColor(R.id.income_label,pal.inText);

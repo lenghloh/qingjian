@@ -29,6 +29,7 @@ public class Main extends BookActivity{
    choice.dialog.show();
   }else open.run();
  }
+ @Override void onThemeChanged(){TodayWidget.changed(this);QuickWidget.changed(this);}
  @Override void editionRow(LinearLayout card){
   settingsRow(card,"桌面小组件",v->QuickWidget.settings(this));
   addCardDivider(card);
