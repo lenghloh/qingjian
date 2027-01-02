@@ -321,7 +321,17 @@ abstract class Screen extends Activity{
  }
  void entryContent(LinearLayout root,boolean switched){
    LinearLayout head=layout(true);head.setPadding(dp(19),dp(14),pad,dp(10));root.addView(head);
-   fill(head,label(addStep==1?"记一笔":"记一笔 · "+addCat,22,INK,true));
+   if(addStep==2&&compactEntry()){
+    head.setPadding(pad,dp(3),pad,dp(3));
+    head.addView(new Icons.CatIcon(this,addCat,catColor(addCat)),size(dp(36),dp(36)));space(head,9);
+    TextView category=label(addCat,16,INK,true);fit(category);fill(head,category);space(head,4);
+    head.addView(label(addType,13,"收入".equals(addType)?GREEN:SPENT,true));
+   }else fill(head,label("记一笔",22,INK,true));
+   if(addStep==2){
+    TextView cancel=label("取消",15,SUB,true);cancel.setGravity(Gravity.CENTER);
+    cancel.setBackground(pressFillBg(Color.TRANSPARENT,0x180d6b5d,14));
+    cancel.setOnClickListener(v->cancelEntry());pressable(cancel);head.addView(cancel,size(dp(56),dp(48)));
+   }
    if(addStep==1&&tab==CALENDAR)head.addView(chip(fmt("M月d日 E",addDate.getTime()),null));
    boolean preview=motionPage&&tab==3;
    if(preview)head.addView(chip("仅预览",null));
@@ -338,7 +348,7 @@ abstract class Screen extends Activity{
     categoryPicker(sc);
     motionAction(root,true);return;
    }
-   if(addStep==1)categoryPicker(sc);else amountEntry();
+   if(addStep==1)categoryPicker(sc);else{sc.setFillViewport(true);amountEntry();}
    if(switched)enterAnim(col);
    addActions(root);
  }
@@ -647,48 +657,87 @@ abstract class Screen extends Activity{
  TextView timeChip(String[] value,Calendar day){
   TextView btn=num(chip(clockLabel(value[0]),null));
   btn.setOnClickListener(v->{
-   Calendar now=Calendar.getInstance();int h=now.get(Calendar.HOUR_OF_DAY),m=now.get(Calendar.MINUTE);
-   if(value[0]!=null&&value[0].length()>=5)try{h=Integer.parseInt(value[0].substring(0,2));m=Integer.parseInt(value[0].substring(3,5));}catch(Exception ignored){}
-   new TimePickerDialog(this,(view,hour,min)->{
+   hideSoft();
+   new EntryTimeSheet(this,value[0],(hour,min)->{
     if(day!=null){day.set(Calendar.HOUR_OF_DAY,hour);day.set(Calendar.MINUTE,min);day.set(Calendar.SECOND,0);}
     value[0]=String.format(Locale.US,"%02d:%02d:00",hour,min);btn.setText(clockLabel(value[0]));
-   },h,m,android.text.format.DateFormat.is24HourFormat(this)).show();
+   }).show();
   });
   pressable(btn);
   return btn;
  }
+ void entryLine(LinearLayout panel){
+  View line=new View(this);line.setBackgroundColor(LINE);panel.addView(line,size(-1,Math.max(1,dp(.7f))));
+ }
+ void entryMeta(LinearLayout row,TextView field,String icon,boolean wide){
+  field.setTextSize(14);field.setTextColor(INK);field.setGravity(Gravity.CENTER_VERTICAL);
+  field.setBackground(pressFillBg(WHITE,0x160d6b5d,12));field.setPadding(0,0,0,0);
+  field.setMinHeight(dp(48));field.setSingleLine(true);field.setHorizontallyScrolling(false);
+  Icons.Glyph glyph=new Icons.Glyph(this,icon,GREEN);
+  glyph.setOnClickListener(v->field.performClick());
+  row.addView(glyph,size(dp(19),dp(48)));space(row,7);
+  if(wide){
+   field.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+   fill(row,field);
+  }else row.addView(field);
+ }
+ boolean compactEntry(){return getResources().getConfiguration().screenHeightDp<700;}
  void amountEntry(){
-  LinearLayout top=layout(false);top.setGravity(Gravity.CENTER_HORIZONTAL);top.setPadding(dp(16),dp(18),dp(16),dp(16));
-  top.setBackground(cardBg(22));elevate(top,1.5f);
-  Icons.CatIcon ic=new Icons.CatIcon(this,addCat,catColor(addCat));top.addView(ic,size(dp(62),dp(62)));
-  space(top,8);
-  TextView cn=label(("收入".equals(addType)?"收入 · ":"")+addCat,15,SUB,true);cn.setGravity(Gravity.CENTER);top.addView(cn);
-  space(top,8);
-  addAmountView=num(label("¥ "+addAmount,40,INK,true));addAmountView.setGravity(Gravity.CENTER);top.addView(addAmountView);
-  col.addView(top);space(col,12);
-  addNote=new EditText(this);addNote.setHint("添加备注，如 午饭、咖啡、打车");addNote.setText(addNoteText);addNote.setSingleLine(true);addNote.setTextSize(15);addNote.setTextColor(INK);addNote.setHintTextColor(0xff7f968e);addNote.setBackground(cardBg(15));addNote.setPadding(pad,dp(13),pad,dp(13));
+  boolean income="收入".equals(addType),small=compactEntry();
+  if(small)col.setPadding(pad,0,pad,dp(6));
+  LinearLayout panel=layout(false);panel.setBackground(box(WHITE,23));
+  panel.setPadding(dp(18),dp(small?4:17),dp(18),dp(small?0:6));
+  if(!small){
+   LinearLayout top=layout(true);
+   top.addView(new Icons.CatIcon(this,addCat,catColor(addCat)),size(dp(42),dp(42)));space(top,11);
+   TextView name=label(addCat,18,INK,true);fit(name);fill(top,name);space(top,8);
+   TextView kind=label(addType,13,income?GREEN:SPENT,true);
+   kind.setBackground(box(income?MINT:SPENT_BG,10));kind.setPadding(dp(12),dp(6),dp(12),dp(6));top.addView(kind);
+   panel.addView(top);space(panel,12);
+  }
+  LinearLayout moneyRow=layout(true);moneyRow.setGravity(Gravity.CENTER_VERTICAL);
+  TextView yuan=label("¥",26,GREEN,true);moneyRow.addView(yuan);space(moneyRow,10);
+  addAmountView=num(label(addAmount,44,INK,true));addAmountView.setSingleLine(true);addAmountView.setHorizontallyScrolling(false);
+  addAmountView.setAutoSizeTextTypeUniformWithConfiguration(19,44,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+  addAmountView.setGravity(Gravity.CENTER_VERTICAL);addAmountView.setContentDescription("金额 "+addAmount+" 元");
+  moneyRow.addView(addAmountView,new LinearLayout.LayoutParams(0,dp(small?52:66),1));
+  panel.addView(moneyRow);space(panel,small?0:9);entryLine(panel);
+  LinearLayout note=layout(true);note.addView(new Icons.Glyph(this,"pencil",GREEN),size(dp(19),dp(19)));space(note,9);
+  addNote=new EditText(this);addNote.setHint("添加备注");addNote.setContentDescription("备注");addNote.setText(addNoteText);
+  addNote.setSingleLine(true);addNote.setTextSize(16);addNote.setTextColor(INK);addNote.setHintTextColor(MUTED);
+  addNote.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+  addNote.setBackground(null);addNote.setPadding(0,0,0,0);addNote.setMinHeight(dp(small?48:54));fill(note,addNote);
   addNote.addTextChangedListener(new TextWatcher(){
    public void beforeTextChanged(CharSequence s,int a,int b,int c){}
    public void onTextChanged(CharSequence s,int a,int b,int c){addNoteText=s.toString();}
    public void afterTextChanged(Editable s){}
   });
-  col.addView(addNote,size(-1,dp(52)));
-  View quickNotes=noteSuggestions(addNote,addCat,"收入".equals(addType),false);
-  if(quickNotes!=null){space(col,8);col.addView(quickNotes,size(-1,-2));}
-  space(col,10);
+  panel.addView(note);
+  View quickNotes=noteSuggestions(addNote,addCat,income,true);
+  if(quickNotes!=null){panel.addView(quickNotes,size(-1,-2));space(panel,10);}
+  entryLine(panel);
   LinearLayout meta=layout(true);
   String[] time={fmt("HH:mm:ss",addDate.getTime())};
-  meta.addView(dateChip(addDate));fill(meta,new View(this));meta.addView(timeChip(time,addDate));
-  col.addView(meta);space(col,12);
+  entryMeta(meta,dateChip(addDate),"日历",true);space(meta,6);entryMeta(meta,timeChip(time,addDate),"clock",false);
+  panel.addView(meta);col.addView(panel);space(col,small?8:20);
+  col.addView(new View(this),new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout keys=layout(false);LinearLayout row=null;String[] ks={"1","2","3","4","5","6","7","8","9",".","0","⌫"};
   for(int i=0;i<ks.length;i++){
-   if(i%3==0){row=layout(true);keys.addView(row);}
+   if(i%3==0){if(i>0)space(keys,small?5:9);row=layout(true);row.setBaselineAligned(false);keys.addView(row);}
    final String k=ks[i];boolean back=k.equals("⌫");
-   TextView t=num(label(k,22,back?SUB:INK,true));t.setGravity(Gravity.CENTER);
-   t.setBackground(back?pressFillBg(SUBTLE,0x1a0d6b5d,15):pressCardBg(15));
-   if(!back)elevate(t,1f);
+   View t;
+   if(back){
+    FrameLayout erase=new FrameLayout(this);
+    erase.addView(new Icons.Glyph(this,"erase",GREEN),new FrameLayout.LayoutParams(dp(26),dp(26),Gravity.CENTER));
+    erase.setContentDescription("退格");erase.setOnLongClickListener(v->{addAmount="0";key("⌫");return true;});
+    t=erase;
+   }else{
+    TextView digit=num(label(k,26,INK,false));digit.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+    digit.setGravity(Gravity.CENTER);t=digit;
+   }
+   t.setBackground(pressFillBg(back?MINT:WHITE,0x200d6b5d,17));
    t.setOnClickListener(v->key(k));pressable(t);
-   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(54),1);if(i%3!=0)lp.leftMargin=dp(8);if(i>=3)lp.topMargin=dp(8);
+   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(small?48:60),1);if(i%3!=0)lp.leftMargin=dp(9);
    row.addView(t,lp);
   }
   col.addView(keys);
@@ -707,10 +756,10 @@ abstract class Screen extends Activity{
    }
   }
   if(addAmountView!=null){
-   addAmountView.setText("¥ "+addAmount);
+   addAmountView.setText(addAmount);addAmountView.setContentDescription("金额 "+addAmount+" 元");
    if(animEnabled()){
     addAmountView.animate().cancel();
-    addAmountView.setScaleX(1.035f);addAmountView.setScaleY(1.035f);
+    addAmountView.setPivotX(0);addAmountView.setScaleX(1.018f);addAmountView.setScaleY(1.018f);
     addAmountView.animate().scaleX(1f).scaleY(1f).setDuration(120).setInterpolator(EASE_OUT).start();
    }
   }

@@ -45,6 +45,51 @@ public class OrderRegression {
   if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){T match=find(g.getChildAt(i),t,text);if(match!=null)return match;}}
   return null;
  }
+ @Test public void timeSheetDraft(){
+  java.util.Calendar date=s.calendarFor("2026-12-31");
+  date.set(java.util.Calendar.HOUR_OF_DAY,14);date.set(java.util.Calendar.MINUTE,12);
+  String[] value={"14:12:00"};
+  TextView chip=s.timeChip(value,date);
+  tap(chip);frames(300);
+  Dialog d=dialog();View sheet=d.getWindow().getDecorView();
+  tap(text(sheet,"手动输入"));frames(250);
+  EditText h=find(sheet,EditText.class,null);
+  ViewGroup row=(ViewGroup)h.getParent();EditText min=(EditText)row.getChildAt(2);
+  assertEquals("14",h.getText().toString());assertEquals("12",min.getText().toString());
+  h.setText("24");assertFalse(text(sheet,"确定").isEnabled());
+  h.setText("23");min.setText("60");assertFalse(text(sheet,"确定").isEnabled());
+  min.setText("59");tap(text(sheet,"滚动选择"));frames(200);
+  tap(text(sheet,"手动输入"));assertEquals("23",h.getText().toString());assertEquals("59",min.getText().toString());
+  tap(text(sheet,"取消"));assertEquals("14:12:00",value[0]);assertEquals(14,date.get(java.util.Calendar.HOUR_OF_DAY));
+  tap(chip);frames(200);sheet=dialog().getWindow().getDecorView();
+  tap(text(sheet,"手动输入"));h=find(sheet,EditText.class,null);min=(EditText)((ViewGroup)h.getParent()).getChildAt(2);
+  h.setText("0");min.setText("7");tap(text(sheet,"确定"));
+  assertEquals("00:07:00",value[0]);assertEquals("00:07",chip.getText().toString());
+  assertEquals("2026-12-31 00:07",s.fmt("yyyy-MM-dd HH:mm",date.getTime()));
+ }
+ @Test @Config(qualifiers="w320dp-h568dp-mdpi") public void compactAmount(){
+  s.addStep=2;s.addCat="餐饮";s.addType="支出";s.addAmount="88888888.88";s.draw();frames(300);
+  TextView zero=text(s.page,"0");
+  int[] key=new int[2],save=new int[2];zero.getLocationOnScreen(key);text(s.page,"记下这笔").getLocationOnScreen(save);
+  assertTrue(key[1]+zero.getHeight()<=save[1]);
+  assertEquals("88888888.88",s.addAmountView.getText().toString());
+ }
+ @Test public void wheelAndAmount(){
+  int[] result={-1,-1};
+  EntryTimeSheet w=new EntryTimeSheet(s,"00:00:00",(h,m)->{result[0]=h;result[1]=m;});w.show();frames(250);
+  assertEquals(0,w.hours.value);assertEquals(0,w.minutes.value);
+  int hourPos=w.hours.getFirstVisiblePosition()+w.side-1;
+  w.hours.performItemClick(w.hours.getChildAt(w.side-1),hourPos,hourPos);
+  w.minutes.scrollListBy(-w.row);frames(200);
+  assertEquals(23,w.hours.value);assertEquals(59,w.minutes.value);
+  tap(w.confirm);
+  assertArrayEquals(new int[]{23,59},result);
+  s.addStep=2;s.addCat="餐饮";s.addType="支出";s.draw();frames(300);
+  for(String digit:new String[]{"2","8",".","5","0","7"})tap(text(s.page,digit));
+  assertEquals("28.50",s.addAmount);s.addNote.setText("午饭");assertEquals("午饭",s.addNoteText);
+  View b=text(s.page,"0");assertTrue(b.getBottom()<=((View)b.getParent()).getHeight());
+  assertTrue(((ViewGroup)b.getParent()).getChildAt(2).performLongClick());assertEquals("0",s.addAmount);
+ }
  @Test public void portableQr()throws Exception{
   byte[] der=java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("desktop.cer"));
   String cert=android.util.Base64.encodeToString(der,2);
