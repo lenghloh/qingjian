@@ -175,16 +175,17 @@ final class EntrySheets {
   catBtn.addView(catIc,ui.size(ui.dp(24),ui.dp(24)));catBtn.addView(catName);
   LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(0,ui.dp(42),1);clp.leftMargin=ui.dp(8);cr.addView(catBtn,clp);
   CheckBox claim=ui.reimbursementBox(e.reimbursable,e.kind);
-  LinearLayout subs=ui.layout(false),topic=ui.layout(true);
+  LinearLayout subs=ui.layout(false),topicRow=ui.layout(true),topicSlot=ui.layout(true);
   Runnable refreshSubs=()->ui.topics.subRow(subs,sel[0],false,n->sel[0]=n);
-  refreshSubs.run();ui.topics.chip(topic,project[0],false,n->project[0]=n);
+  refreshSubs.run();ui.topics.chip(topicSlot,project[0],false,n->project[0]=n);
   catBtn.setOnClickListener(v->ui.pickCategory(Topics.parent(sel[0]),isIncomeKind(selType[0])||"退款".equals(selType[0]),(name,income)->{
    if(!Topics.parent(sel[0]).equals(name))sel[0]=name;refreshSubs.run();selType[0]=typeFor(name,income,selType[0]);
    claim.setVisibility("支出".equals(selType[0])?View.VISIBLE:View.GONE);
    catIc.setCat(name,ui.catColor(name));catName.setText("  "+name+"  ▾");
    fillNoteSlot(noteSlot,note,sel[0],isIncomeKind(selType[0]),true,6);
   }));
-  body.addView(cr);body.addView(subs);topic.addView(claim);body.addView(topic);ui.space(body,8);
+  topicRow.addView(topicSlot);ui.space(topicRow,8);topicRow.addView(claim);
+  body.addView(cr);body.addView(subs);body.addView(topicRow);ui.space(body,8);
   Calendar day=ui.calendarFor(e.date);String[] clock={e.time};
   TextView dateBtn=ui.dateChip(day);
   for(TextView field:new TextView[]{dateBtn,ui.timeChip(clock)}){

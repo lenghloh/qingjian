@@ -1448,14 +1448,17 @@ abstract class Screen extends Activity{
    LinearLayout line2=new LinearLayout(Screen.this){
     @Override protected void onMeasure(int w,int h){
      int width=MeasureSpec.getSize(w);
-     if(claim.getVisibility()==VISIBLE)width-=claim.getMeasuredWidth()+dp(4);
+     if(claim.getVisibility()==VISIBLE){
+      claim.measure(MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+      width-=claim.getMeasuredWidth()+dp(4);
+     }
      int max=Math.min(dp(156),Math.max(0,width));
      if(note.getMaxWidth()!=max)note.setMaxWidth(max);
      super.onMeasure(w,h);
     }
    };
    note.setSingleLine();note.setEllipsize(TextUtils.TruncateAt.END);note.setPadding(dp(8),dp(3),dp(8),dp(3));line2.addView(note);
-   claim.setPadding(dp(6),dp(3),dp(6),dp(3));claim.setBackground(box(MINT,8));
+   claim.setSingleLine(true);claim.setPadding(dp(6),dp(3),dp(6),dp(3));claim.setBackground(box(MINT,8));
    claim.measure(0,0);
    LinearLayout.LayoutParams cp=size(-2,-2);cp.leftMargin=dp(4);line2.addView(claim,cp);
    text.addView(line2,new LinearLayout.LayoutParams(-1,-2));fill(row,text);
